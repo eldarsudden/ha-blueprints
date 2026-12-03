@@ -1,15 +1,14 @@
 blueprint:
   name: "Occupancy-Based Lighting and Exhaust Control"
   description: >-
-    Optionally turn on selected lights when occupancy is detected. Turn off selected lights
-    after a period of continuous vacancy, with a separate optional delay for the exhaust fan.
-    Run additional actions, such as turning off a mirror relay or pausing media players,
-    alongside the light shutoff. A return to occupancy or a loss of sensor readings cancels
-    pending shutoffs.
+    Optionally turn on selected lights when occupancy is detected and an optional illuminance
+    sensor reports a reading below the configured threshold. After continuous vacancy, turn
+    off selected lights and dim other lights that are already on. Schedule exhaust fan shutoff
+    separately. A return to occupancy or a loss of occupancy readings cancels pending actions.
   domain: automation
   source_url: https://github.com/eldarsudden/ha-blueprints/blob/master/occupancy-auto-off.yaml
   homeassistant:
-    min_version: "2024.10.0"
+    min_version: "2026.11.0"
   input:
     occupancy_sensor:
       name: "Occupancy sensor"
@@ -31,24 +30,53 @@ blueprint:
         boolean: {}
     light_target:
       name: "Lights to turn off when vacant"
-      description: "Select individual lights or an entire area."
+      description: >-
+        Select individual lights or an area. Lights selected for dimming are excluded.
+        To split a light group, select its individual members. Leave empty to skip shutoff.
+      default: {}
       selector:
         target:
           entity:
             domain: light
     light_delay:
-      name: "Light shutoff delay"
+      name: "Vacancy delay for lighting"
       default:
         minutes: 1
       selector:
         duration:
           enable_second: true
     light_extra_actions:
-      name: "Additional actions at light shutoff"
+      name: "Additional actions after the lighting vacancy delay"
       description: "For example, turn off a mirror relay or pause the area's media players."
       default: []
       selector:
         action: {}
+    vacancy_dimming:
+      name: "Dimming when vacant"
+      collapsed: true
+      input:
+        vacancy_dim_lights:
+          name: "Lights to dim when vacant"
+          description: >-
+            Select individual dimmable lights. Only lights that are on and brighter than the
+            selected level are dimmed. Select individual members of groups that the system
+            cannot expand, such as some Zigbee groups.
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - domain: light
+        vacancy_brightness_pct:
+          name: "Vacancy brightness"
+          default: 20
+          selector:
+            number:
+              min: 1
+              max: 99
+              step: 1
+              unit_of_measurement: "%"
+              mode: slider
     presence_lighting:
       name: "Lighting on arrival"
       collapsed: true
@@ -65,6 +93,27 @@ blueprint:
             target:
               entity:
                 domain: light
+        illuminance_sensor:
+          name: "Illuminance sensor"
+          description: >-
+            Optional. When selected, the sensor must report a valid reading below the
+            threshold when occupancy is detected.
+          default: ""
+          selector:
+            entity:
+              filter:
+                - domain: sensor
+                  device_class: illuminance
+        illuminance_threshold:
+          name: "Maximum illuminance for turning on lights"
+          default: 100
+          selector:
+            number:
+              min: 1
+              max: 100000
+              step: 1
+              unit_of_measurement: lx
+              mode: box
     exhaust:
       name: "Exhaust fan"
       collapsed: true
@@ -99,6 +148,11 @@ mode: parallel
 variables:
   start_after_recovery: !input start_after_recovery
   presence_light_target: !input presence_light_target
+  illuminance_sensor: !input illuminance_sensor
+  illuminance_threshold: !input illuminance_threshold
+  light_target: !input light_target
+  vacancy_dim_lights: !input vacancy_dim_lights
+  vacancy_brightness_pct: !input vacancy_brightness_pct
   exhaust_entities: !input exhaust_entities
 
 triggers:
@@ -129,6 +183,12 @@ actions:
             state: "on"
           - condition: template
             value_template: "{{ presence_light_target | length > 0 }}"
+          - condition: template
+            alias: "Check that the area is dark enough on arrival"
+            value_template: >-
+              {% set lux = states(illuminance_sensor) if illuminance_sensor else none %}
+              {{ not illuminance_sensor or (is_number(lux) and 0 <= lux | float
+                 < illuminance_threshold) }}
         sequence:
           - action: light.turn_on
             target: !input presence_light_target
@@ -146,9 +206,49 @@ actions:
               - condition: trigger
                 id: light_off
             sequence:
+              - variables:
+                  dim_members: >-
+                    {{ expand(vacancy_dim_lights) | selectattr('domain', 'eq', 'light')
+                       | map(attribute='entity_id') | list }}
+                  lights_to_dim: >-
+                    {% set brightness_limit = (vacancy_brightness_pct * 255 / 100)
+                       | round | int %}
+                    {{ expand(dim_members) | selectattr('state', 'eq', 'on')
+                       | selectattr('attributes.brightness', 'defined')
+                       | selectattr('attributes.brightness', 'number')
+                       | selectattr('attributes.brightness', 'gt', brightness_limit)
+                       | map(attribute='entity_id') | list }}
+                  switch_off_target: >-
+                    {% if light_target and dim_members %}
+                      {% set exclusions = light_target.get('exclude', {}) %}
+                      {% set existing = exclusions.get('entity_id', []) %}
+                      {% set existing_ids = [existing] if existing is string else existing %}
+                      {% set protected = namespace(ids=existing_ids + vacancy_dim_lights + dim_members) %}
+                      {% for group in states.light | selectattr('attributes.entity_id', 'defined') %}
+                        {% set members = expand(group.entity_id) | map(attribute='entity_id') %}
+                        {% if members | select('in', dim_members) | list %}
+                          {% set protected.ids = protected.ids + [group.entity_id] %}
+                        {% endif %}
+                      {% endfor %}
+                      {{ dict(light_target, exclude=dict(exclusions,
+                             entity_id=protected.ids | unique | list)) }}
+                    {% else %}
+                      {{ light_target }}
+                    {% endif %}
               - parallel:
-                  - action: light.turn_off
-                    target: !input light_target
+                  - sequence:
+                      - condition: template
+                        value_template: "{{ switch_off_target | length > 0 }}"
+                      - action: light.turn_off
+                        target: "{{ switch_off_target }}"
+                  - sequence:
+                      - condition: template
+                        value_template: "{{ lights_to_dim | length > 0 }}"
+                      - action: light.turn_on
+                        target:
+                          entity_id: "{{ lights_to_dim }}"
+                        data:
+                          brightness_pct: !input vacancy_brightness_pct
                   - sequence: !input light_extra_actions
           - conditions:
               - condition: trigger

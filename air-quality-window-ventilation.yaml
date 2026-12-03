@@ -1,72 +1,63 @@
 blueprint:
   name: "Air Quality Window Ventilation"
   description: >-
-    По CO₂/TVOC: открывает закрытые окна при превышении порога любого
-    датчика, если температура позволяет проветривание. При снижении всех
-    показателей до порогов закрытия закрывает только окна, открытые этой
-    автоматизацией, если не действует режим тёплой погоды.
-    На уже открытые вручную окна показания CO₂/TVOC не влияют.
+    Open closed windows when any CO₂ or TVOC sensor exceeds its opening threshold and the room
+    is warm enough. Close windows opened by this automation once all configured air quality
+    readings fall to their closing thresholds. Windows opened manually stay open when air
+    quality improves.
 
-    Опционально: непрерывное проветривание в тёплую погоду. Если все выбранные
-    уличные датчики показывают температуру не ниже заданного порога, открывает
-    окна даже при нормальных CO₂/TVOC и не закрывает их после очистки воздуха.
-    Открытие по-прежнему требует прогретой комнаты, а защита от её охлаждения
-    продолжает работать. При похолодании на улице возвращается обычное
-    управление по CO₂/TVOC; автоматически открытые окна закрываются, если
-    воздух уже нормализовался. Без корректных показаний всех уличных датчиков
-    действует обычный режим. Ручные окна по воздуху не закрываются.
+    Optional warm-weather ventilation opens windows even when air quality is normal and keeps
+    them open while every selected outdoor sensor meets the warm-weather threshold. The room
+    must still be warm enough to open, and the low indoor temperature protection stays active.
+    When the outdoor temperature drops, normal air quality control resumes. If air quality is
+    already normal, the automation closes the windows it opened. Missing or invalid outdoor
+    readings also restore normal air quality control.
 
-    По температуре: если температура остаётся ниже заданного порога,
-    закрывает окна после указанной задержки, включая открытые вручную.
-    Для каждого окна время отсчитывается отдельно с момента похолодания
-    или его открытия в уже холодной комнате. Прогрев отменяет отсчёт.
-    Изменения CO₂/TVOC не сбрасывают температурную задержку.
+    Low indoor temperature closes each window, including manually opened windows, after the
+    room has stayed below the closing threshold for the configured delay. The delay starts
+    separately for each window when the room gets cold or when that window opens in an already
+    cold room. Warming the room cancels the delay. CO₂ and TVOC changes leave it running.
 
-    Окна, открытые вручную, закрываются по температуре с указанной задержкой.
-    Нормальные CO₂/TVOC не закрывают их и не отменяют температурный таймер.
-    Недоступные или некорректные показания блокируют открытие по CO₂/TVOC,
-    но сами по себе не закрывают окно. В тёплом режиме показания CO₂/TVOC
-    не требуются для открытия. Закрытие по CO₂/TVOC требует
-    корректных показаний всех датчиков воздуха; температурный таймер
-    зависит только от датчиков температуры. При потере температуры
-    отсчёт сбрасывается и начинается заново после восстановления показаний.
-    После перезапуска Home Assistant или перезагрузки автоматизации
-    открытые окна считаются ручными, задержка по температуре отсчитывается
-    заново. Помощник таймера не нужен.
-    Показания проверяются при изменениях датчиков и раз в минуту.
-    Новый запуск появляется в Activity, только если есть открытые окна
-    или выполнены условия открытия по воздуху / тёплой погоде и температуре комнаты.
-    Причины команд открытия и закрытия записываются в Activity выбранного окна.
-    После каждой команды устройству выдерживается пауза 1 секунда.
-    Необязательно: отдельный датчик температуры у окна (например O-Air)
-    уменьшает базовый Opening limit, заданный во входе blueprint:
-    100/75/50/25% базы для четырёх температурных диапазонов.
-    Значение устройства не используется как база. Комнатная температура
-    по-прежнему отдельно управляет защитой от переохлаждения комнаты.
+    Missing or invalid air quality readings prevent opening on air quality. Closing on air
+    quality requires valid readings from all selected air quality sensors. Warm-weather
+    opening can run without air quality readings. The low-temperature timer uses only the
+    indoor temperature sensors and restarts if valid readings are lost and later return.
+
+    After a Home Assistant restart or an automation reload, open windows are treated as
+    manually opened and the low-temperature delay starts over. A timer helper is unnecessary.
+    The automation checks readings when sensors change and once per minute. A run appears in
+    Activity when a window is open or when the conditions for opening are met. The reason for
+    each command appears in the activity for the affected window. Commands are spaced one
+    second apart.
+
+    An optional outdoor sensor near the window, such as an O-Air sensor, can reduce the base
+    opening limit to 100%, 75%, 50%, or 25% of the value entered in this blueprint. The
+    motor's current setting is independent of that base, and the indoor temperature still
+    controls low-temperature protection.
   domain: automation
   source_url: https://github.com/eldarsudden/ha-blueprints/blob/master/air-quality-window-ventilation.yaml
   homeassistant:
-    min_version: 2025.9.0
+    min_version: "2025.9.0"
 
   input:
     room_section:
-      name: "Комната и окна"
+      name: "Room and windows"
       icon: mdi:window-open
       collapsed: false
       input:
         room_area:
-          name: "Комната (Area)"
+          name: "Room area"
           description: >-
-            Область для поиска комнатных датчиков температуры.
-            Окна выбираются отдельно: управление всей областью не выполняется.
+            Select the area to search for indoor temperature sensors. Select the controlled
+            windows separately.
           default: ""
           selector:
             area:
               multiple: false
               reorder: false
         window_entities:
-          name: "Окна"
-          description: "Только выбранные cover-сущности будут открываться и закрываться."
+          name: "Windows"
+          description: "Opening and closing commands go to the selected cover entities."
           selector:
             entity:
               multiple: true
@@ -76,17 +67,16 @@ blueprint:
               reorder: false
 
     opening_section:
-      name: "Уровень открытия при проветривании"
+      name: "Ventilation opening limit"
       icon: mdi:window-shutter-open
       collapsed: false
       input:
         sensor_opening_entity:
-          name: "Лимит открытия по датчикам (опционально)"
+          name: "Opening limit entity"
           description: >-
-            Number-сущность ограничения открытия выбранного окна или группы
-            (например, Opening limit). Сначала задаётся лимит, затем отправляется
-            команда открытия через cover. Без выбора — открытие с текущим
-            лимитом привода. Закрытие выполняется через cover.
+            Select the number entity that sets the opening limit for the window or group. The
+            automation sets the limit before opening and uses cover actions to open and close.
+            Leave this empty to use the motor's current limit.
           default: ""
           selector:
             entity:
@@ -96,13 +86,11 @@ blueprint:
               multiple: false
               reorder: false
         sensor_opening_percentage:
-          name: "Базовый Opening limit"
+          name: "Base opening limit"
           description: >-
-            База температурной кривой, задаваемая только здесь, в blueprint.
-            При базе 15% ступени составят 15/11/8/4% хода привода.
-            Текущее значение Opening limit на устройстве не считывается
-            для формирования базы или ступеней. Без наружного датчика
-            это обычный фиксированный лимит открытия.
+            This value sets the base for the outdoor temperature adjustment. A 15% base gives
+            15%, 11%, 8%, and 4% of motor travel. The blueprint uses this value as a fixed
+            limit when no outdoor sensor is selected.
           default: 15
           selector:
             number:
@@ -113,28 +101,28 @@ blueprint:
               mode: slider
 
     outdoor_section:
-      name: "Температура у окна · поправка Opening limit"
+      name: "Outdoor temperature and opening limit"
       icon: mdi:thermometer-low
       collapsed: true
       input:
         apply_outdoor_opening_limit:
-          name: "Уменьшать Opening limit при похолодании"
+          name: "Reduce the opening limit in cold weather"
           description: >-
-            Для температурной поправки выберите number-сущность Opening limit.
-            Выключите поправку, если уличные датчики нужны только для непрерывного
-            проветривания. Тогда сохраняется обычный базовый лимит, если он настроен.
+            Select an opening limit number entity to adjust it by temperature. Turn off this
+            adjustment if the outdoor sensors are only for continuous ventilation. The
+            configured base limit still applies.
           default: true
           selector:
             boolean: {}
         outdoor_temperature_sensors:
-          name: "Датчик температуры O-Air / у окна (опционально)"
+          name: "Outdoor temperature sensors near the window"
           description: >-
-            Приближённый ориентир наружной температуры; при нескольких
-            датчиках используется минимум. Не включайте их в комнатные
-            датчики: из автоматического поиска температуры комнаты они
-            исключаются. Для поправки выберите number-сущность Opening limit.
-            Без наружного датчика поправка отключена. При некорректных
-            показаниях используется самая осторожная ступень — 25% базы.
+            Use a sensor such as O-Air as a proxy for outdoor temperature. With several
+            sensors, the lowest reading is used. These sensors are excluded from automatic
+            indoor sensor discovery, so keep them out of the explicit indoor selection as
+            well. Choose an opening limit number entity to enable the adjustment. Without an
+            outdoor sensor, the adjustment is disabled. Invalid readings use the most
+            conservative setting of 25% of the base.
           default: []
           selector:
             entity:
@@ -146,7 +134,7 @@ blueprint:
                 - temperature
               reorder: false
         outdoor_warm_threshold:
-          name: "100% базы при температуре от"
+          name: "Minimum temperature for 100% of the base limit"
           default: 15
           selector:
             number:
@@ -156,7 +144,7 @@ blueprint:
               unit_of_measurement: °C
               mode: box
         outdoor_cool_threshold:
-          name: "75% базы при температуре от"
+          name: "Minimum temperature for 75% of the base limit"
           default: 10
           selector:
             number:
@@ -166,7 +154,7 @@ blueprint:
               unit_of_measurement: °C
               mode: box
         outdoor_cold_threshold:
-          name: "50% базы при температуре от; ниже — 25%"
+          name: "Minimum temperature for 50% of the base limit (25% below)"
           default: 0
           selector:
             number:
@@ -176,7 +164,7 @@ blueprint:
               unit_of_measurement: °C
               mode: box
         outdoor_hysteresis:
-          name: "Запас температуры для увеличения открытия"
+          name: "Temperature margin before increasing the opening limit"
           default: 1
           selector:
             number:
@@ -186,8 +174,10 @@ blueprint:
               unit_of_measurement: °C
               mode: slider
         outdoor_warmup_seconds:
-          name: "Стабильное потепление перед увеличением открытия"
-          description: "Уменьшение лимита при похолодании применяется сразу; увеличение — после этой выдержки."
+          name: "Warm-up time before increasing the opening limit"
+          description: >-
+            The limit is reduced immediately when it gets colder. Increasing it requires a
+            sustained rise in temperature.
           default: 120
           selector:
             number:
@@ -203,10 +193,9 @@ blueprint:
       collapsed: false
       input:
         co2_sensors:
-          name: "Датчики CO₂ (опционально)"
+          name: "CO₂ sensors"
           description: >-
-            Можно выбрать один или несколько датчиков в ppm.
-            Оставьте пустым, если используется только TVOC.
+            Select one or more sensors that report in ppm. Leave this empty to use only TVOC.
           default: []
           selector:
             entity:
@@ -218,7 +207,7 @@ blueprint:
                 - carbon_dioxide
               reorder: false
         co2_open_threshold:
-          name: "CO₂: открыть при превышении значения"
+          name: "CO₂ opening threshold"
           default: 1200
           selector:
             number:
@@ -228,8 +217,10 @@ blueprint:
               unit_of_measurement: ppm
               mode: box
         co2_close_threshold:
-          name: "CO₂: закрыть при снижении ниже значения"
-          description: "Должен быть ниже порога открытия. Учитываются все выбранные датчики."
+          name: "CO₂ closing threshold"
+          description: >-
+            Set this below the opening threshold. All selected sensors must reach the closing
+            threshold.
           default: 800
           selector:
             number:
@@ -245,11 +236,10 @@ blueprint:
       collapsed: false
       input:
         tvoc_sensors:
-          name: "Датчики TVOC (опционально)"
+          name: "TVOC sensors"
           description: >-
-            Пороги задаются в тех же единицах, что и показания датчика.
-            Не смешивайте ppb и µg/m³ в одном списке.
-            Оставьте пустым, если используется только CO₂.
+            Enter thresholds in the units reported by the selected sensors. Use the same unit
+            for each sensor, such as ppb or µg/m³. Leave this empty to use only CO₂.
           default: []
           selector:
             entity:
@@ -259,7 +249,7 @@ blueprint:
                 - sensor
               reorder: false
         tvoc_open_threshold:
-          name: "TVOC: открыть при превышении значения"
+          name: "TVOC opening threshold"
           default: 500
           selector:
             number:
@@ -268,8 +258,10 @@ blueprint:
               step: 1.0
               mode: box
         tvoc_close_threshold:
-          name: "TVOC: закрыть при снижении ниже значения"
-          description: "Должен быть ниже порога открытия. Учитываются все выбранные датчики."
+          name: "TVOC closing threshold"
+          description: >-
+            Set this below the opening threshold. All selected sensors must reach the closing
+            threshold.
           default: 250
           selector:
             number:
@@ -279,26 +271,25 @@ blueprint:
               mode: box
 
     warm_weather_section:
-      name: "Непрерывное проветривание в тёплую погоду"
+      name: "Continuous ventilation in warm weather"
       icon: mdi:weather-sunny
       collapsed: true
       input:
         keep_open_in_warm_weather:
-          name: "Оставлять окна открытыми в тёплую погоду"
+          name: "Keep windows open in warm weather"
           description: >-
-            Открывать окна даже при нормальных CO₂/TVOC и держать их открытыми,
-            пока на улице тепло. Открытие разрешено только после прогрева
-            комнаты до порога открытия. Закрытие по холоду в комнате сохраняется.
-            Используются датчики из раздела температуры у окна. При нескольких
-            датчиках учитывается минимум. Нужны корректные показания каждого.
+            Open windows even when CO₂ and TVOC are normal, provided the indoor temperature
+            meets its opening threshold. Keep them open while the outdoor temperature is warm
+            enough. Low indoor temperature can still close them. Every selected outdoor sensor
+            must have a valid reading, and the lowest reading is used.
           default: false
           selector:
             boolean: {}
         warm_outdoor_threshold:
-          name: "Уличная температура для непрерывного проветривания"
+          name: "Outdoor temperature for continuous ventilation"
           description: >-
-            При температуре не ниже порога окна остаются открытыми независимо
-            от CO₂/TVOC. Ниже порога возвращается обычный режим проветривания.
+            At or above this temperature, windows stay open regardless of CO₂ and TVOC. Below
+            it, normal air quality control resumes.
           default: 21
           selector:
             number:
@@ -309,17 +300,16 @@ blueprint:
               mode: box
 
     temperature_section:
-      name: "Температура комнаты"
+      name: "Indoor temperature"
       icon: mdi:home-thermometer
       collapsed: false
       input:
         temperature_sensors:
-          name: "Датчики температуры (опционально)"
+          name: "Indoor temperature sensors"
           description: >-
-            Если список пуст, используются sensor-сущности с device_class
-            temperature в выбранной Area. Из всех датчиков берётся самая
-            низкая температура. Можно выбрать конкретные комнатные датчики,
-            чтобы исключить неподходящие датчики из автоматического поиска.
+            Leave this empty to discover temperature sensors in the selected area. The
+            automation uses the lowest reading. Select sensors explicitly to exclude
+            unsuitable readings.
           default: []
           selector:
             entity:
@@ -331,7 +321,7 @@ blueprint:
                 - temperature
               reorder: false
         temperature_close_threshold:
-          name: "Закрыть окно при снижении температуры ниже значения"
+          name: "Indoor temperature closing threshold"
           default: 20
           selector:
             number:
@@ -341,8 +331,8 @@ blueprint:
               unit_of_measurement: °C
               mode: box
         temperature_reopen_threshold:
-          name: "Разрешить открытие при превышении заданной температуры"
-          description: "Должен быть выше температурного порога закрытия."
+          name: "Minimum indoor temperature for opening"
+          description: "Set this above the indoor closing threshold."
           default: 22
           selector:
             number:
@@ -352,14 +342,13 @@ blueprint:
               unit_of_measurement: °C
               mode: box
         temperature_close_delay:
-          name: "Задержка закрытия при снижении температуры"
+          name: "Low-temperature closing delay"
           description: >-
-            Сколько минут температура должна оставаться ниже порога
-            закрытия после снижения. Затем окно закроется даже при высоких
-            CO₂ и TVOC. Прогрев выше порога отменяет закрытие по холоду.
-            0 = закрыть сразу. Показания CO₂ и TVOC не сбрасывают отсчёт.
-            Помощник таймера не нужен. После перезапуска HA или перезагрузки
-            автоматизации задержка по холоду отсчитывается заново.
+            Minutes the room must stay below the closing threshold before a window closes,
+            even when CO₂ or TVOC is high. Warming the room above the threshold cancels the
+            delay. Set to 0 for immediate closing. Air quality changes leave the delay
+            running. No timer helper is required. A Home Assistant restart or automation
+            reload starts the delay over.
           default: 0
           selector:
             number:
@@ -518,7 +507,7 @@ variables:
 
 conditions:
   - condition: template
-    alias: "Выбраны датчики и заданы корректные пороги"
+    alias: "Check that sensors and thresholds are configured"
     value_template: >-
       {{ windows | count > 0
          and co2_entities | count + tvoc_entities | count > 0
@@ -529,7 +518,7 @@ conditions:
   # Отсекаем пустые запуски до действий: они не попадают в Activity.
   # Открытые вручную окна тоже требуют сопровождения по температуре.
   - condition: template
-    alias: "Есть открытые окна или выполнены условия открытия"
+    alias: "Check for open windows or conditions that allow opening"
     value_template: >-
       {{ windows | select('is_state', 'open') | list | count > 0
          or windows | select('is_state', 'opening') | list | count > 0
@@ -656,7 +645,7 @@ actions:
         - choose:
             - conditions:
                 - condition: template
-                  alias: "Воздух нормализовался или истекла задержка по холоду"
+                  alias: "Check for normal air quality or an elapsed low-temperature delay"
                   value_template: "{{ close_windows | count > 0 }}"
               sequence:
                 - repeat:
@@ -690,7 +679,7 @@ actions:
 
             - conditions:
                 - condition: template
-                  alias: "Комната прогрета, воздух требует проветривания или на улице тепло"
+                  alias: "Check indoor temperature, air quality, and warm-weather conditions"
                   value_template: >-
                     {{ readings.temperature_valid
                        and (warm_weather_active or (readings.air_valid and readings.high))

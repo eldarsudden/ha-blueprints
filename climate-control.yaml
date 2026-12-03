@@ -1,85 +1,72 @@
 blueprint:
-  name: "Climate Controller v2"
-  description: >
-    Климат: выключение при открытии окна/двери и восстановление при закрытии
-    Отслеживает бинарный сенсор (например, датчик открытия окна или двери) и:
+  name: "Climate Control for Open Doors and Windows"
+  description: >-
+    Watch a binary sensor for a door or window opening. Save and turn off climate devices that
+    are on, such as thermostats and air conditioners. Devices that are off, unknown, or
+    unavailable are skipped.
 
-      • при переходе в состояние "открыто" — сохраняет состояние и выключает
-        только включённые климатические устройства (термостаты, кондиционеры);
-        уже выключенные, неизвестные и недоступные устройства пропускаются;
+    When the sensor reports closed, restore the saved devices from the scene snapshot and
+    remove the snapshot. If all devices were off when the door or window opened, no shutoff or
+    restore commands are sent. A new opening cycle clears the previous snapshot.
 
-      • при переходе в состояние "закрыто" — восстанавливает сценой только
-        устройства, сохранённые при открытии, и удаляет использованный снимок.
-
-    Если при открытии все устройства уже выключены, команды выключения
-    и восстановления им не отправляются. Старый снимок удаляется перед
-    новым циклом, чтобы не восстановить состояние предыдущего проветривания.
-
-    Для каждого из двух событий можно задать дополнительные произвольные
-    действия (actions), которые выполнятся после основного шага.
-
-    Есть настройка задержки ("for"), которая требует, чтобы состояние
-    сенсора оставалось неизменным заданное время, прежде чем автоматика
-    сработает — это защищает от "дребезга" (flapping) при частом
-    открытии/закрытии.
+    You can add actions to run after shutoff and after restoration. Use the sensor state delay
+    to filter brief openings or closings.
   domain: automation
+  source_url: https://github.com/eldarsudden/ha-blueprints/blob/master/climate-control.yaml
   homeassistant:
-    min_version: 2023.9.0
+    min_version: "2023.9.0"
   input:
     trigger_entity:
-      name: Сенсор-триггер
-      description: >
-        Бинарный сенсор, который запускает автоматику (например, датчик
-        открытия окна/двери, class "opening" или "door"/"window").
+      name: "Opening sensor"
+      description: >-
+        Select a binary opening, door, or window sensor.
       selector:
         entity:
           domain: binary_sensor
 
     open_state:
-      name: Состояние "открыто"
-      description: Состояние сенсора, при котором климат-устройства выключаются.
+      name: "Open state"
+      description: "Select the sensor state that turns off the climate devices."
       default: "on"
       selector:
         select:
           mode: dropdown
           options:
-            - label: "on (вкл / открыто)"
+            - label: "On (open)"
               value: "on"
-            - label: "off (выкл / закрыто)"
+            - label: "Off (closed)"
               value: "off"
 
     closed_state:
-      name: Состояние "закрыто"
-      description: >
-        Состояние сенсора, при котором климат-устройства включаются обратно
-        и восстанавливается их предыдущее состояние. Должно отличаться от
-        состояния "открыто".
+      name: "Closed state"
+      description: >-
+        Select the sensor state that restores the climate devices. Choose a different value
+        from the open state.
       default: "off"
       selector:
         select:
           mode: dropdown
           options:
-            - label: "on (вкл / открыто)"
+            - label: "On (open)"
               value: "on"
-            - label: "off (выкл / закрыто)"
+            - label: "Off (closed)"
               value: "off"
 
     climate_entities:
-      name: Климатические устройства
-      description: >
-        Термостаты / кондиционеры, которые нужно выключать при открытии и
-        включать обратно (с восстановлением состояния) при закрытии.
+      name: "Climate devices"
+      description: >-
+        Select thermostats or air conditioners to turn off when the sensor opens and restore
+        when it closes.
       selector:
         entity:
           domain: climate
           multiple: true
 
     flapping_delay:
-      name: Задержка перед срабатыванием (защита от дребезга)
-      description: >
-        Состояние сенсора должно оставаться неизменным это время, прежде чем
-        сработает выключение или включение. Полезно, если окно/дверь могут
-        кратковременно хлопнуть или сенсор "дребезжит". Например: 5-10 секунд.
+      name: "Sensor state delay"
+      description: >-
+        The sensor must stay in the new state for this duration before the automation
+        responds. For example, use 5 to 10 seconds to filter brief state changes.
       default:
         hours: 0
         minutes: 0
@@ -88,20 +75,19 @@ blueprint:
         duration: {}
 
     actions_after_off:
-      name: Дополнительные действия после выключения
-      description: >
-        Необязательные действия, которые выполнятся сразу после выключения
-        климат-устройств (например, уведомление, включение вентилятора,
-        логирование и т.п.).
+      name: "Actions after shutoff"
+      description: >-
+        Optional actions to run immediately after the climate devices are turned off. For
+        example, send a notification or start a fan.
       default: []
       selector:
         action: {}
 
     actions_after_on:
-      name: Дополнительные действия после включения обратно
-      description: >
-        Необязательные действия, которые выполнятся сразу после того, как
-        климат-устройства будут возвращены в предыдущее состояние.
+      name: "Actions after restoration"
+      description: >-
+        Optional actions to run immediately after the climate devices return to their previous
+        state.
       default: []
       selector:
         action: {}

@@ -1,79 +1,79 @@
 blueprint:
-  name: Освещение и вытяжка по присутствию
+  name: "Occupancy-Based Lighting and Exhaust Control"
   description: >-
-    Может включать выбранную подсветку при появлении человека. Выключает свет
-    после заданного времени без присутствия и опционально выключает вытяжку
-    по отдельной задержке. Дополнительные действия, например выключение зеркала
-    или пауза плееров, выполняются вместе с выключением света. Возврат
-    присутствия или потеря показаний датчика отменяют ожидающее выключение.
+    Optionally turn on selected lights when occupancy is detected. Turn off selected lights
+    after a period of continuous vacancy, with a separate optional delay for the exhaust fan.
+    Run additional actions, such as turning off a mirror relay or pausing media players,
+    alongside the light shutoff. A return to occupancy or a loss of sensor readings cancels
+    pending shutoffs.
   domain: automation
   source_url: https://github.com/eldarsudden/ha-blueprints/blob/master/occupancy-auto-off.yaml
   homeassistant:
     min_version: "2024.10.0"
   input:
     occupancy_sensor:
-      name: Датчик присутствия
+      name: "Occupancy sensor"
       selector:
         entity:
           filter:
             - domain: binary_sensor
               device_class: occupancy
     start_after_recovery:
-      name: Запускать отсчёт после восстановления датчика
+      name: "Start the delay after sensor recovery"
       description: >-
-        Включите, если отсчёт должен начинаться при любом переходе в состояние
-        «нет присутствия», в том числе из «неизвестно» или «недоступно».
-        Иначе отсчёт требует перехода из состояния «есть присутствие».
+        Enable this to start the delay whenever the sensor changes to clear, including after
+        an unknown or unavailable state. Otherwise, the delay starts only when the sensor
+        changes from occupied to clear.
       default: false
       selector:
         boolean: {}
     light_target:
-      name: Свет для выключения при отсутствии
-      description: Выберите отдельные светильники или целую комнату.
+      name: "Lights to turn off when vacant"
+      description: "Select individual lights or an entire area."
       selector:
         target:
           entity:
             domain: light
     light_delay:
-      name: Задержка выключения света
+      name: "Light shutoff delay"
       default:
         minutes: 1
       selector:
         duration:
           enable_second: true
     light_extra_actions:
-      name: Дополнительные действия вместе с выключением света
-      description: Например, выключить реле зеркала или поставить плееры комнаты на паузу.
+      name: "Additional actions at light shutoff"
+      description: "For example, turn off a mirror relay or pause the area's media players."
       default: []
       selector:
         action: {}
     presence_lighting:
-      name: Подсветка при появлении человека
+      name: "Lighting on arrival"
       collapsed: true
       input:
         presence_light_enabled:
-          name: Включать подсветку по присутствию
+          name: "Turn on lights when occupied"
           default: false
           selector:
             boolean: {}
         presence_light_target:
-          name: Подсветка для включения
+          name: "Lights to turn on"
           default: {}
           selector:
             target:
               entity:
                 domain: light
     exhaust:
-      name: Вытяжка
+      name: "Exhaust fan"
       collapsed: true
       input:
         exhaust_enabled:
-          name: Выключать вытяжку
+          name: "Turn off the exhaust fan"
           default: false
           selector:
             boolean: {}
         exhaust_entities:
-          name: Вытяжки или их реле
+          name: "Exhaust fans or relays"
           default: []
           selector:
             entity:
@@ -82,15 +82,16 @@ blueprint:
                 - domain: fan
                 - domain: switch
         exhaust_delay:
-          name: Задержка выключения вытяжки
-          description: Отсчитывается с начала отсутствия, одновременно с задержкой света.
+          name: "Exhaust fan shutoff delay"
+          description: >-
+            Starts when the area becomes vacant, at the same time as the light shutoff delay.
           default:
             minutes: 10
           selector:
             duration:
               enable_second: true
 
-# Каждый таймер запускает собственную короткую ветку, даже если задержки равны.
+# Keep light and exhaust shutoff independent when their delays match.
 mode: parallel
 
 variables:

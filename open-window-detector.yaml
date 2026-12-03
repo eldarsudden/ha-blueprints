@@ -1,95 +1,69 @@
 blueprint:
-  name: Open Window Detector v3
-  description: >
-    Автоматика для отключения климатических устройств (термостаты, кондиционеры)
-    при открытии окна/двери и их восстановления при закрытии.
+  name: "Open Window Detector"
+  description: >-
+    Turn off climate devices when a door or window opens and restore them when it closes.
 
-    Поддерживает два режима восстановления состояния —
-    "снапшот" (текущее состояние climate-устройств фиксируется в момент
-    срабатывания датчика на открытие, перед выключением устройства,
-    для каждого доступного устройства отдельно
-    и сохраняется до успешного выполнения восстановления) и "фиксированное состояние"
-    (при закрытии устройства переводятся в заданный пользователем набор
-    действий, а не в то состояние, которое было до выключения).
+    Snapshot mode saves each available device's state before shutoff and keeps that snapshot
+    until restoration succeeds. Fixed state mode runs your selected actions at closing. Device
+    failures are handled independently. When the sensor stays closed, the automation retries
+    any remaining snapshots once per minute.
 
-    Поддерживается:
-      - произвольный список climate-устройств для управления;
-      - независимое выключение и восстановление устройств: ошибка одного
-        устройства не мешает остальным;
-      - пропуск недоступных устройств при сохранении состояния;
-      - повтор восстановления оставшихся снимков раз в минуту, пока окно
-        закрыто; при ошибке снимок не удаляется.
+    Snapshots are temporary. Restarting Home Assistant or reloading scenes clears them. A
+    device that is unavailable when the window opens has no snapshot to restore.
 
-    Снимки временные: перезапуск Home Assistant или перезагрузка сцен
-    удаляет их. Устройство, недоступное при открытии окна, не имеет снимка
-    и не восстанавливается автоматически.
-
-    Также поддерживаются:
-      - защита от дребезга датчика (anti-flapping) — задержка перед
-        реакцией на изменение состояния;
-      - дополнительные пользовательские действия, выполняемые после
-        выключения и после восстановления устройств.
-
-    Требуется Home Assistant 2024.4 или новее (используется переменная `this`).
-    Датчик-триггер должен быть binary_sensor, где состояние "on" означает
-    "открыто" (стандартное поведение для device_class window/door/opening).
+    You can set a sensor state delay to filter brief changes and add actions after shutoff or
+    restoration. Requires Home Assistant 2024.4 or newer for the this variable. Use a binary
+    sensor whose on state means open, as with the window, door, and opening device classes.
   domain: automation
-  source_url: https://www.home-assistant.io/docs/blueprint/
+  source_url: https://github.com/eldarsudden/ha-blueprints/blob/master/open-window-detector.yaml
   input:
     trigger_sensor:
-      name: Датчик-триггер
-      description: >
-        Бинарный датчик окна/двери. Состояние "on" считается "открыто"
-        (climate выключается), "off" — "закрыто" (climate восстанавливается).
+      name: "Opening sensor"
+      description: >-
+        Select a door or window binary sensor. The automation turns climate devices off on an
+        open (on) state and restores them on a closed (off) state.
       selector:
         entity:
           domain: binary_sensor
 
     climate_entities:
-      name: Климатические устройства
-      description: Термостаты / кондиционеры, которые нужно выключать и восстанавливать.
+      name: "Climate devices"
+      description: "Select thermostats or air conditioners to turn off and restore."
       selector:
         entity:
           domain: climate
           multiple: true
 
     restore_mode:
-      name: Режим восстановления состояния
-      description: >
-        Снапшот — состояние устройств (режим, температура, fan_mode и т.д.)
-        фиксируется в момент срабатывания на открытие, до выполнения
-        каких-либо действий. Повторное открытие до восстановления не
-        перезаписывает сохранённое состояние уже выключенных устройств.
-        Недоступные устройства пропускаются. Ошибки восстановления
-        изолированы; оставшиеся снимки повторяются раз в минуту при закрытом окне.
-        Фиксированное состояние — при закрытии выполняются заданные
-        вами действия (ниже), а не восстановление предыдущего состояния.
+      name: "Restore mode"
+      description: >-
+        Snapshot mode saves each available device's state before taking action on opening.
+        Reopening before restoration preserves snapshots of already-off devices. Restoration
+        handles failures separately and retries remaining snapshots once per minute while the
+        sensor is closed. Fixed state mode runs the actions below when the sensor closes.
       default: snapshot
       selector:
         select:
           options:
-            - label: "Снапшот (сохранить текущее состояние)"
+            - label: "Snapshot (restore the previous state)"
               value: snapshot
-            - label: "Фиксированное состояние (задать вручную)"
+            - label: "Fixed state (run selected actions)"
               value: fixed
 
     fixed_state_action:
-      name: Действия для фиксированного состояния
-      description: >
-        Используется только при выборе режима "Фиксированное состояние".
-        Опишите здесь действия, которые нужно выполнить для перевода
-        климатических устройств в заданное состояние (например,
-        climate.set_hvac_mode + climate.set_temperature).
+      name: "Fixed state actions"
+      description: >-
+        In fixed state mode, use actions such as climate.set_hvac_mode and
+        climate.set_temperature to set the devices to the desired state.
       default: []
       selector:
         action: {}
 
     flapping_delay:
-      name: Задержка от дребезга (anti-flapping)
-      description: >
-        Время в секундах, в течение которого состояние датчика должно
-        оставаться стабильным, прежде чем автоматика сработает.
-        Помогает избежать частых включений/выключений при "дребезжащем" датчике.
+      name: "Sensor state delay"
+      description: >-
+        Seconds the sensor must stay in the new state before acting. Use this to filter brief
+        state changes.
       default: 5
       selector:
         number:
@@ -99,18 +73,17 @@ blueprint:
           mode: box
 
     actions_after_off:
-      name: Действия после выключения
-      description: Дополнительные действия, выполняемые сразу после выключения климата.
+      name: "Actions after shutoff"
+      description: "Optional actions to run immediately after the climate devices are turned off."
       default: []
       selector:
         action: {}
 
     actions_after_on:
-      name: Действия после включения
-      description: >
-        Дополнительные действия после попытки восстановления при закрытии окна,
-        в том числе при частичном восстановлении. При ежеминутных повторных
-        попытках эти действия не выполняются.
+      name: "Actions after restoration"
+      description: >-
+        Optional actions to run after the restore attempt when the sensor closes, including
+        partial restoration. The periodic retry does not run these actions.
       default: []
       selector:
         action: {}

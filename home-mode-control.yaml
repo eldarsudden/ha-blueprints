@@ -13,7 +13,7 @@ blueprint:
     min_version: "2024.10.0"
   input:
     mode_entity:
-      name: "Режим дома"
+      name: "Home mode"
       selector:
         entity:
           filter:
@@ -22,28 +22,28 @@ blueprint:
           multiple: false
           reorder: false
     away_mode_value:
-      name: "Название режима отсутствия"
+      name: "Away mode value"
       default: "Ушли"
       selector:
         text:
           multiline: false
           multiple: false
     sleep_mode_value:
-      name: "Название режима сна"
+      name: "Sleep mode value"
       default: "Сон"
       selector:
         text:
           multiline: false
           multiple: false
     lights_target:
-      name: "Свет для выключения при уходе"
+      name: "Lights to turn off in Away mode"
       selector:
         target:
           entity:
           - domain:
             - light
     media_players:
-      name: "Музыка для приостановки"
+      name: "Media players to pause"
       description: "Only playing entities receive a pause command; idle, off and unavailable ones are skipped."
       default: []
       selector:

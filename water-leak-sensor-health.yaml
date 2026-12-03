@@ -1,15 +1,15 @@
 blueprint:
-  name: "Датчики протечки — контроль доступности"
+  name: "Water Leak Sensor Availability"
   description: >-
-    Если датчик длительно показывает unknown или unavailable, выводит в HA
-    список помещений и выполняет выбранные действия оповещения. Когда все
-    датчики снова сообщают «сухо» или «мокро», снимает предупреждение.
-    Проверка раз в минуту обнаруживает также сбои, начавшиеся до установки.
+    Report a water leak sensor that stays unknown or unavailable for the configured delay.
+    List the affected rooms in Home Assistant and run the selected notification actions. Clear
+    the warning once every sensor reports dry or wet. A check runs once per minute and can
+    detect outages that began before the automation was installed.
   domain: automation
   source_url: https://github.com/eldarsudden/ha-blueprints/blob/master/water-leak-sensor-health.yaml
   input:
     moisture_sensors:
-      name: Датчики протечки
+      name: "Water leak sensors"
       selector:
         entity:
           filter:
@@ -17,7 +17,7 @@ blueprint:
               device_class: moisture
           multiple: true
     delay_minutes:
-      name: Предупредить через
+      name: "Warning delay"
       default: 30
       selector:
         number:
@@ -26,17 +26,18 @@ blueprint:
           unit_of_measurement: мин
           mode: box
     reported_sensors:
-      name: Память оповещения
+      name: "Reported sensors helper"
       description: >-
-        Выберите отдельный текстовый помощник длиной 255 символов без
-        начального значения. Список entity_id через запятую должен в нём помещаться.
+        Use a dedicated text helper with a maximum length of 255 characters and no initial
+        value. The comma-separated list of entity IDs must fit.
       selector:
         entity:
           filter:
             - domain: input_text
     notify_actions:
-      name: Дополнительные оповещения
-      description: Для текста используйте health_message, для тега — health_tag.
+      name: "Additional notification actions"
+      description: >-
+        Use health_message for the message text and health_tag for the notification tag.
       default: []
       selector:
         action: {}

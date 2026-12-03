@@ -1,57 +1,52 @@
 blueprint:
   name: "UV Recirculator Presence and Schedule Control"
   description: >-
-    Управляет закрытым UV-рециркулятором через умную розетку по присутствию
-    и расписанию непрерывной работы.
+    Control an enclosed UV recirculator through a smart plug based on presence and a
+    continuous-run schedule.
 
-    При обнаружении присутствия розетка включается независимо от расписания.
-    После окончания присутствия рециркулятор продолжает работать в течение
-    заданного времени и выключается только вне диапазона непрерывной работы.
-    Повторное присутствие отменяет ожидаемое выключение.
+    The plug turns on as soon as presence is detected. After presence clears, the recirculator
+    keeps running for the configured delay and turns off only outside the continuous-run
+    interval. A return to presence cancels the pending shutoff.
 
-    В заданном временном диапазоне розетка включена постоянно независимо
-    от присутствия. По умолчанию это ночное время с 22:00 до 08:00.
-    Диапазон может проходить через полночь. Одинаковые начало и конец
-    разрешают круглосуточную работу. После окончания диапазона розетка
-    выключается, если присутствия нет и задержка после ухода уже истекла.
-    Задержка отсчитывается от окончания присутствия, а не от конца расписания.
+    During the continuous-run interval the plug stays on regardless of presence. The default
+    is 22:00 to 08:00. The interval can cross midnight, and equal start and end times enable
+    continuous operation all day. At the end of the interval, the plug turns off if the room
+    is vacant and the delay has elapsed. The delay starts when presence clears.
 
-    Недоступное или неизвестное состояние датчика присутствия не выключает
-    розетку, но включение по расписанию продолжает работать. После перезапуска
-    Home Assistant расписание восстанавливается по текущему времени, а отсчёт
-    задержки отсутствия начинается заново. Состояния проверяются раз в минуту.
+    An unknown or unavailable presence sensor keeps the plug from being turned off. Scheduled
+    start still applies. After a Home Assistant restart, the schedule is evaluated at the
+    current time and the vacancy delay starts over. States are checked once per minute.
 
-    При необходимости общее время включённого состояния розетки можно
-    накапливать в помощнике input_number.
+    You can track total runtime with an input_number helper.
   domain: automation
+  source_url: https://github.com/eldarsudden/ha-blueprints/blob/master/uv-recirculator-control.yaml
   homeassistant:
-    min_version: 2024.10.0
+    min_version: "2024.10.0"
 
   input:
     plug_entity:
-      name: "Умная розетка"
-      description: "Switch-сущность розетки, к которой подключён рециркулятор."
+      name: "Smart plug"
+      description: "Select the switch entity that powers the recirculator."
       selector:
         entity:
           filter:
             - domain: switch
 
     presence_sensor:
-      name: "Датчик присутствия"
+      name: "Presence sensor"
       description: >-
-        Бинарный датчик, у которого состояние on означает присутствие,
-        а off — отсутствие. Можно выбрать группу бинарных датчиков.
+        Choose a binary sensor or group whose on state means occupied and whose off state
+        means vacant.
       selector:
         entity:
           filter:
             - domain: binary_sensor
 
     absence_delay:
-      name: "Работа после окончания присутствия"
+      name: "Run time after vacancy"
       description: >-
-        Через какое время непрерывного отсутствия разрешить выключение
-        рециркулятора. В пределах заданного временного диапазона
-        розетка остаётся включённой независимо от этой задержки.
+        How long the room must stay vacant before shutoff is allowed. The plug stays on
+        throughout the continuous-run interval regardless of this delay.
       default:
         hours: 0
         minutes: 45
@@ -60,31 +55,27 @@ blueprint:
         duration: {}
 
     schedule_start:
-      name: "Начало непрерывной работы"
-      description: "С этого времени розетка постоянно включена независимо от присутствия."
+      name: "Continuous-run start"
+      description: "Time when the plug starts running continuously regardless of presence."
       default: "22:00:00"
       selector:
         time: {}
 
     schedule_end:
-      name: "Конец непрерывной работы"
+      name: "Continuous-run end"
       description: >-
-        После этого времени розетка работает только по присутствию
-        и задержке после ухода. Если конец раньше начала, диапазон
-        продолжается после полуночи. Одинаковые начало и конец задают
-        круглосуточную работу.
+        After this time, the plug follows presence and the vacancy delay. End times earlier
+        than the start cross midnight. Equal times run continuously all day.
       default: "08:00:00"
       selector:
         time: {}
 
     runtime_counter:
-      name: "Счётчик времени работы"
+      name: "Runtime counter"
       description: >-
-        Необязательный помощник input_number, в котором накапливается общее
-        время включённого состояния розетки в часах. Создайте помощник с
-        единицей измерения «ч», минимальным значением 0, достаточно большим
-        максимальным значением и шагом не больше 0,01. Точность подсчёта —
-        около одной минуты. Оставьте поле пустым, чтобы не вести подсчёт.
+        Optional input_number helper that tracks hours of runtime. Use hours as the unit, a
+        minimum of 0, sufficient maximum capacity, and a step of 0.01 or less. Runtime
+        tracking is accurate to about a minute. Leave empty to skip tracking.
       default: ""
       selector:
         entity:
@@ -158,14 +149,14 @@ actions:
       - condition: trigger
         id: periodic_check
       - condition: template
-        alias: "Выбран счётчик, розетка включена"
+        alias: "Check that a counter is selected and the plug is on"
         value_template: >-
           {{ runtime_counter_entity | length > 0
              and states(runtime_counter_entity) not in ['unknown', 'unavailable']
              and is_state(plug, 'on') }}
     then:
       - action: input_number.set_value
-        alias: "Добавить одну минуту к времени работы"
+        alias: "Add one minute to runtime"
         # Ошибка необязательного счётчика не должна прерывать управление розеткой.
         continue_on_error: true
         target:
@@ -179,21 +170,21 @@ actions:
   - choose:
       - conditions:
           - condition: template
-            alias: "Есть присутствие или идёт непрерывная работа по расписанию"
+            alias: "Check for presence or a continuous-run interval"
             value_template: >-
               {{ schedule_active or is_state(presence, 'on') }}
           - condition: template
             value_template: "{{ is_state(plug, 'off') }}"
         sequence:
           - action: switch.turn_on
-            alias: "Включить рециркулятор"
+            alias: "Turn on the recirculator"
             continue_on_error: true
             target:
               entity_id: !input plug_entity
 
       - conditions:
           - condition: template
-            alias: "Диапазон непрерывной работы закончился"
+            alias: "Check that the continuous-run interval has ended"
             value_template: "{{ not schedule_active }}"
           - condition: state
             entity_id: !input presence_sensor
@@ -203,7 +194,7 @@ actions:
             value_template: "{{ is_state(plug, 'on') }}"
         sequence:
           - action: switch.turn_off
-            alias: "Выключить после отсутствия и расписания"
+            alias: "Turn off after the vacancy delay and schedule have ended"
             continue_on_error: true
             target:
               entity_id: !input plug_entity

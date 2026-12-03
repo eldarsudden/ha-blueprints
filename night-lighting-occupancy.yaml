@@ -1,21 +1,26 @@
 blueprint:
-  name: "Night Lighting by Occupancy (Full Customization)"
-  description: "Включает свет / Yeelight Moonlight-mode / Ambilight в заданный интервал времени по датчику присутствия. С выбором типа ночного режима и настраиваемым временем автовыключения."
+  name: "Night Lighting by Occupancy"
+  description: >-
+    Turn on lights, Yeelight Moonlight mode, or Ambilight when occupancy is detected during
+    the selected interval. Choose the night lighting mode and how long the room must stay
+    vacant before turning the lights off.
   domain: automation
   source_url: https://github.com/eldarsudden/ha-blueprints/blob/master/night-lighting-occupancy.yaml
   homeassistant:
     min_version: "2026.7.0"
   input:
     target_area:
-      name: Area
-      description: "Выберите комнату, для которой будет работать сценарий"
+      name: "Area"
+      description: "Select the area to control."
       selector:
         area:
           multiple: false
           reorder: false
     night_mode_type:
-      name: Night Mode Type
-      description: "Какой режим использовать как ночной: Moonlight-mode (обычная лампа в лунном режиме) или Ambilight (только фоновая подсветка, если лампа её поддерживает)"
+      name: "Night lighting mode"
+      description: >-
+        Choose Moonlight mode for a supported main light or Ambilight for a supported
+        background light.
       default: moonlight
       selector:
         select:
@@ -23,26 +28,26 @@ blueprint:
           options:
           - label: Moonlight mode
             value: moonlight
-          - label: Ambilight (фоновая подсветка)
+          - label: "Ambilight (background lighting)"
             value: ambilight
           multiple: false
           custom_value: false
           sort: false
     night_start:
-      name: Start Time
-      description: "Начало ночного режима"
+      name: "Night schedule start"
+      description: "Time when the night lighting interval begins."
       default: "00:00:00"
       selector:
         time: {}
     night_end:
-      name: End Time
-      description: "Конец ночного режима"
+      name: "Night schedule end"
+      description: "Time when the night lighting interval ends."
       default: "06:00:00"
       selector:
         time: {}
     clear_delay:
-      name: Off Delay
-      description: "Время отсутствия присутствия перед выключением света"
+      name: "Light shutoff delay"
+      description: "How long the room must stay vacant before the lights turn off."
       default:
         seconds: 60
       selector:
@@ -50,7 +55,7 @@ blueprint:
           enable_second: true
 
     home_mode_entities:
-      name: "Режим дома (опционально)"
+      name: "Home mode entities"
       description: >-
         Optional input_select helper. Sleep mode enables night lighting
         regardless of the clock; Away mode suppresses automatic light
@@ -64,7 +69,7 @@ blueprint:
           multiple: true
           reorder: false
     turn_off_main_in_ambilight:
-      name: "Выключать основной свет при Ambilight"
+      name: "Turn off the main light in Ambilight mode"
       description: >-
         Preserve the preferred normal-time behavior. Sleep mode always
         turns the main lights off when enabling Ambilight night lighting.
@@ -72,14 +77,14 @@ blueprint:
       selector:
         boolean: {}
     sleep_mode_value:
-      name: "Название режима сна"
+      name: "Sleep mode value"
       default: "Сон"
       selector:
         text:
           multiline: false
           multiple: false
     away_mode_value:
-      name: "Название режима отсутствия"
+      name: "Away mode value"
       default: "Ушли"
       selector:
         text:

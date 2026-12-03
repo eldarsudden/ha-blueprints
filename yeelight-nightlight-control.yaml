@@ -1,63 +1,59 @@
 blueprint:
-  name: "Nightlight Mode Toggle v3"
-  description: >
-    По триггеру переключает ночной и обычный режимы. Сущности состояния
-    с on означают ночной режим, с off — обычный. Для каждого режима
-    выполняется свой набор действий, в том числе для групп Zigbee2MQTT.
-    Действия должны обновлять выбранные сущности состояния, чтобы
-    следующее нажатие переключало режим обратно.
+  name: "Nightlight Mode Toggle"
+  description: >-
+    Toggle between nightlight and normal modes on the selected trigger. An on state means
+    nightlight mode and off means normal mode. Each mode can run its own actions, including
+    actions for Zigbee2MQTT groups. Those actions must update the selected state entities so
+    the next trigger can switch back.
 
-    Для устройств без Yeelight выключите опцию «Переключать режим Yeelight»,
-    укажите сущности состояния и действия для обоих режимов. Область
-    не требуется. Если сущности состояния не заданы, действия не выполняются.
+    For devices outside Yeelight, disable the Yeelight mode option and set the state entities
+    and actions for both modes. An area is optional in this configuration. The automation runs
+    the actions only when state entities are configured.
 
-    Опция Yeelight по умолчанию включена для совместимости: вызывает
-    yeelight.set_mode для выбранной области. Если сущности состояния
-    не заданы, автоматически находит light.*_nightlight и switch.*_nightlight
-    у устройств Yeelight. В этом режиме приоритет имеют сущности, чьи
-    основные лампы включены; если включённых ламп нет — учитываются все.
+    Yeelight mode is enabled by default for compatibility and calls yeelight.set_mode for the
+    selected area. When you leave the state entities empty, it discovers Yeelight
+    light.*_nightlight and switch.*_nightlight entities in that area. The automation checks
+    the state of lights that are on first, falling back to all lights when none are on.
 
-    Только в режиме Yeelight можно дополнительно приостановить Adaptive
-    Lighting до выключения и повторного включения лампы. Для паузы без
-    таймера установите autoreset_control_seconds: 0 в Adaptive Lighting.
+    With Yeelight mode enabled, you can pause Adaptive Lighting until the light is turned off
+    and on again. Set autoreset_control_seconds to 0 in Adaptive Lighting to keep the pause
+    active until that light cycle.
   domain: automation
-  source_url: https://community.home-assistant.io/
+  source_url: https://github.com/eldarsudden/ha-blueprints/blob/master/yeelight-nightlight-control.yaml
 
   input:
     trigger_section:
-      name: "Триггер"
+      name: "Trigger"
       icon: mdi:gesture-tap-button
       collapsed: false
       input:
         trigger_source:
-          name: "Триггер"
-          description: >
-            Событие/устройство, которое запускает переключение режима
-            (например нажатие кнопки, датчик и т.д.).
+          name: "Trigger"
+          description: >-
+            Choose the event that switches the mode, such as a button press or sensor change.
           selector:
             trigger: {}
 
     target_section:
-      name: "Yeelight (опционально)"
+      name: "Yeelight mode"
       icon: mdi:lightbulb-multiple
       collapsed: false
       input:
         enable_yeelight:
-          name: "Переключать режим Yeelight"
-          description: >
-            Вызывает yeelight.set_mode для выбранной области. Отключите
-            для других устройств, включая группы Zigbee2MQTT: будут
-            выполняться только выбранные действия для каждого режима.
-            По умолчанию включено для совместимости с существующими автоматизациями.
+          name: "Switch Yeelight mode"
+          description: >-
+            Call yeelight.set_mode for the selected area. Disable this for other devices such
+            as Zigbee2MQTT groups to run only the selected mode actions. Enabled by default
+            for compatibility.
           default: true
           selector:
             boolean: {}
 
         target_area:
-          name: "Область (Area) с лампами Yeelight"
-          description: >
-            Требуется только при включённой опции Yeelight.
-            Лампы Yeelight, для которых будет вызываться yeelight.set_mode.
+          name: "Area with Yeelight lights"
+          description: >-
+            Select the area whose Yeelight lights should receive yeelight.set_mode. Required
+            when Yeelight mode is enabled.
           default: ""
           selector:
             area:
@@ -66,37 +62,35 @@ blueprint:
                   domain: light
 
     control_section:
-      name: "Управление"
+      name: "Control"
       icon: mdi:light-switch
       collapsed: false
       input:
         nightlight_entities:
-          name: "Сущности состояния ночного режима"
-          description: >
-            on — ночной режим, off — обычный. Можно выбрать сущности любой
-            интеграции: light, switch, input_boolean и другие с состояниями
-            on/off, включая группы Z2M. В общем режиме обязательны.
-            Выбранные действия должны менять их состояние.
-            Если включена опция Yeelight, можно оставить пустым для
-            автопоиска light.*_nightlight и switch.*_nightlight в области.
+          name: "Nightlight state entities"
+          description: >-
+            Select entities with on and off states, including lights, switches, input
+            booleans, and Zigbee2MQTT groups. On means nightlight mode. Your actions must
+            update these entities. They are required in general mode. In Yeelight mode, leave
+            this empty to find light.*_nightlight and switch.*_nightlight entities in the
+            selected area.
           default: []
           selector:
             entity:
               multiple: true
 
         desync_priority:
-          name: "Приоритет при рассинхронизации"
-          description: >
-            Применяется только когда часть проверяемых сущностей в Nightlight,
-            а часть — в обычном режиме (когда все сущности уже
-            синхронизированы, блюпринт всегда работает как обычный toggle).
+          name: "Mode to use when states differ"
+          description: >-
+            Applies when some selected entities report nightlight and others report normal
+            mode. When their states agree, the automation toggles as usual.
           default: nightlight
           selector:
             select:
               options:
-                - label: "Переключить все в Nightlight (по умолчанию)"
+                - label: "Switch all to nightlight mode (default)"
                   value: nightlight
-                - label: "Переключить все в обычный режим"
+                - label: "Switch all to normal mode"
                   value: normal
               mode: dropdown
 
@@ -106,39 +100,35 @@ blueprint:
       collapsed: true
       input:
         pause_adaptive_lighting:
-          name: "Приостановить адаптацию до следующего включения"
-          description: >
-            Применяется только при включённой опции Yeelight.
-            После переключения в Nightlight или обычный режим временно
-            приостанавливает Adaptive Lighting для ламп Yeelight выбранной
-            области. Устройства и управляющие ими настройки Adaptive Lighting
-            определяются автоматически, выбирать переключатели не нужно.
-            Адаптация возобновляется после выключения и повторного включения
-            лампы. Для паузы без таймера установите autoreset_control_seconds: 0
-            в Adaptive Lighting. По умолчанию опция выключена.
+          name: "Pause Adaptive Lighting until the next turn-on"
+          description: >-
+            Available with Yeelight mode. Temporarily pause Adaptive Lighting for Yeelight
+            lights in the selected area after switching modes. The automation discovers the
+            devices and switches automatically. Adaptation resumes after the light is turned
+            off and on again. Disabled by default.
           default: false
           selector:
             boolean: {}
 
     actions_section:
-      name: "Действия для режимов"
+      name: "Mode actions"
       icon: mdi:script-text
       collapsed: false
       input:
         nightlight_mode_extra_actions:
-          name: "Действия для ночного режима"
-          description: >
-            В общем режиме выполняются сразу после определения целевого режима.
-            С опцией Yeelight — после yeelight.set_mode и паузы Adaptive Lighting.
+          name: "Nightlight mode actions"
+          description: >-
+            Runs as soon as the target mode is selected in general mode. In Yeelight mode it
+            runs after yeelight.set_mode and the optional Adaptive Lighting pause.
           default: []
           selector:
             action: {}
 
         normal_extra_actions:
-          name: "Действия для обычного режима"
-          description: >
-            В общем режиме выполняются сразу после определения целевого режима.
-            С опцией Yeelight — после yeelight.set_mode и паузы Adaptive Lighting.
+          name: "Normal mode actions"
+          description: >-
+            Runs as soon as the target mode is selected in general mode. In Yeelight mode it
+            runs after yeelight.set_mode and the optional Adaptive Lighting pause.
           default: []
           selector:
             action: {}
@@ -225,7 +215,7 @@ actions:
   # В общем режиме без сущностей невозможно определить, какую ветку запускать.
   # Для Yeelight область обязательна: пустая цель не должна попасть в сервис.
   - condition: template
-    alias: "Проверить настройки выбранного режима управления"
+    alias: "Check the selected control mode settings"
     value_template: >-
       {{ (enable_yeelight and selected_area | length > 0)
          or (not enable_yeelight and ref_total > 0) }}

@@ -1,23 +1,22 @@
 blueprint:
-  name: Lock Auto-close with Passage Mode
-  description: >
-    Закрывает замок при закрытии двери, если текущее время не попадает
-    в интервал прохода (Passage Mode) в выбранные дни недели.
-    Поддерживает задержку перед закрытием.
-    В момент окончания интервала прохода отправляет команду запирания
-    независимо от статуса замка в Home Assistant: после механического
-    отпирания этот статус может оставаться «заперт».
-    Замок никогда не закрывается, пока дверь открыта.
-    Опционально запрашивает обновление состояния замка при открытии
-    и закрытии двери через homeassistant.update_entity (например, TTLock BLE).
+  name: "Lock Auto-Close with Passage Mode"
+  description: >-
+    Lock the door when it closes outside the Passage Mode schedule on the selected days. You
+    can set a delay after closing. At the end of Passage Mode, the blueprint sends a lock
+    command whenever the door is closed, regardless of the lock state shown in Home Assistant.
+    This covers mechanical unlocking that leaves Home Assistant showing the lock as locked.
+    Commands are sent only while the door is closed.
+
+    Optionally call homeassistant.update_entity when the door opens or closes to refresh the
+    lock state, for example with TTLock BLE.
   domain: automation
   source_url: https://github.com/eldarsudden/ha-blueprints/blob/master/lock-with-passage-mode.yaml
   homeassistant:
-    min_version: 2024.10.0
+    min_version: "2024.10.0"
   input:
     lock_entity:
-      name: Замок
-      description: Замок, который нужно закрыть.
+      name: "Lock"
+      description: "Select the lock to control."
       selector:
         entity:
           domain:
@@ -25,8 +24,8 @@ blueprint:
           multiple: false
           reorder: false
     door_sensor:
-      name: Датчик двери
-      description: Датчик, который сообщает, что дверь закрыта.
+      name: "Door sensor"
+      description: "Select the sensor that reports when the door is closed."
       selector:
         entity:
           domain:
@@ -36,21 +35,19 @@ blueprint:
           multiple: false
           reorder: false
     refresh_lock_on_door_change:
-      name: Обновлять статус замка при изменении двери
-      description: >
-        Запрашивает состояние замка при открытии и закрытии двери,
-        в том числе в Passage Mode. Использует homeassistant.update_entity:
-        интеграция замка должна поддерживать принудительное обновление
-        (например, TTLock BLE). Ошибка запроса не отключает автозакрытие.
+      name: "Refresh lock state when the door changes"
+      description: >-
+        Request the lock state when the door opens or closes, including during Passage Mode.
+        This uses homeassistant.update_entity and needs an integration that supports forced
+        updates, such as TTLock BLE. Auto-locking continues if the refresh fails.
       default: false
       selector:
         boolean: {}
     lock_delay:
-      name: Задержка перед закрытием
-      description: >
-        Пауза после закрытия двери, прежде чем замок будет заблокирован.
-        Если дверь снова откроется в течение этой паузы — закрытие отменяется.
-        Оставьте 0, чтобы закрывать сразу.
+      name: "Lock delay"
+      description: >-
+        Time to wait after the door closes. Reopening cancels the pending lock command. Set to
+        0 to lock immediately.
       default: 0
       selector:
         number:
@@ -61,67 +58,63 @@ blueprint:
           step: 1.0
 
     check_interval:
-      name: Интервал периодической проверки
-      description: >
-        Интервал (в минутах), через который замок будет проверяться и закрываться,
-        если он открыт и мы не в Passage Mode. Используйте формат /X (например, /15 для каждых 15 минут).
+      name: "Periodic check interval"
+      description: >-
+        How often to check and lock an unlocked door outside Passage Mode. Use /X to check
+        every X minutes, for example /15.
       default: "/15"
       selector:
         text:
           multiline: false
           multiple: false
     passage_mode:
-      name: Passage Mode
+      name: "Passage Mode"
       icon: mdi:door-open
-      description: >
-        Интервал времени и дни недели, в которые автозакрытие отключено.
-        Необязательно — если оставить оба значения одинаковыми
-        (по умолчанию 00:00:00), интервал не действует и замок
-        закрывается в любое время. Дни относятся к началу интервала:
-        понедельник 22:00–06:00 означает проход до вторника 06:00.
+      description: >-
+        Choose when auto-locking is suspended. Set the same start and end time to disable
+        Passage Mode. The selected weekday is the day the interval begins. Monday 22:00 to
+        06:00 runs until Tuesday at 06:00.
       collapsed: true
       input:
         passage_weekdays:
-          name: Дни недели для режима прохода
-          description: >
-            Дни начала интервала прохода. По умолчанию — каждый день.
-            В остальные дни действует обычное автозакрытие.
-            Если не выбрать ни одного дня, режим прохода отключён.
+          name: "Passage Mode weekdays"
+          description: >-
+            Select days on which the passage interval starts. By default, it starts every day.
+            Other days use normal auto-locking. Leave the list empty to disable Passage Mode.
           default: [mon, tue, wed, thu, fri, sat, sun]
           selector:
             select:
               multiple: true
               mode: dropdown
               options:
-              - label: Понедельник
+              - label: "Monday"
                 value: mon
-              - label: Вторник
+              - label: "Tuesday"
                 value: tue
-              - label: Среда
+              - label: "Wednesday"
                 value: wed
-              - label: Четверг
+              - label: "Thursday"
                 value: thu
-              - label: Пятница
+              - label: "Friday"
                 value: fri
-              - label: Суббота
+              - label: "Saturday"
                 value: sat
-              - label: Воскресенье
+              - label: "Sunday"
                 value: sun
               custom_value: false
               sort: false
 
         passage_start_time:
-          name: Начало интервала прохода
-          description: Время, когда замок перестаёт автозакрываться.
+          name: "Passage Mode start"
+          description: "Time when auto-locking is suspended."
           default: "00:00:00"
           selector:
             time: {}
         passage_end_time:
-          name: Конец интервала прохода
-          description: >
-            Время, когда автозакрытие снова становится активным.
-            При закрытой двери команда запирания отправляется независимо
-            от статуса замка в Home Assistant.
+          name: "Passage Mode end"
+          description: >-
+            Time when auto-locking resumes. A closed door receives a lock command regardless
+            of the Home Assistant lock state.
           default: "00:00:00"
           selector:
             time: {}
@@ -184,7 +177,7 @@ actions:
     entity_id: !input door_sensor
     state: "off"
   - condition: template
-    alias: "Дверь непрерывно закрыта не меньше заданной задержки"
+    alias: "Check that the door has stayed closed for the configured delay"
     value_template: >-
       {{ as_timestamp(now()) - as_timestamp(states[door_entity].last_changed)
          >= close_delay | float }}

@@ -14,7 +14,7 @@ blueprint:
     min_version: "2024.10.0"
   input:
     moisture_sensors:
-      name: "Датчики протечки"
+      name: "Water leak sensors"
       selector:
         entity:
           filter:
@@ -25,7 +25,7 @@ blueprint:
           multiple: true
           reorder: false
     active_alert:
-      name: "Неподтверждённая протечка"
+      name: "Unacknowledged leak helper"
       description: "An input_boolean without a forced initial value, so its state is restored. Turning it off acknowledges the alert."
       selector:
         entity:
@@ -35,7 +35,7 @@ blueprint:
           multiple: false
           reorder: false
     acknowledgment_token:
-      name: "Контекст подтверждения"
+      name: "Acknowledgment token helper"
       description: "An input_text helper with maximum length at least 100; leave its initial value unset."
       selector:
         entity:
@@ -45,7 +45,7 @@ blueprint:
           multiple: false
           reorder: false
     rooms_memory:
-      name: "Помещение последней протечки"
+      name: "Last leak room helper"
       description: "An input_text helper with maximum length at least 200; leave its initial value unset."
       selector:
         entity:
@@ -55,17 +55,17 @@ blueprint:
           multiple: false
           reorder: false
     notification_actions:
-      name: "Отправить уведомления"
+      name: "Notification actions"
       description: "Use alarm_message as the message, ack_action for the acknowledgment button, and notification_tag to replace earlier notifications."
       selector:
         action: {}
     clear_actions:
-      name: "Очистить уведомления после подтверждения"
+      name: "Actions after acknowledgment"
       default: []
       selector:
         action: {}
     repeat_interval:
-      name: "Повторять до подтверждения каждые"
+      name: "Repeat interval until acknowledgment"
       default:
         minutes: 5
       selector:

@@ -1,104 +1,94 @@
 blueprint:
-  name: "Light Controller v5"
-  description: >
-    Универсальное управление светильниками с учетом Nightlight (в т.ч.
-    Yeelight, но не только). Для каждого выбранного обычного light.*
-    автоматически проверяется соответствующий light.*_nightlight, если
-    он существует у данной интеграции.
+  name: "Universal Light Control"
+  description: >-
+    Control selected lights with optional nightlight support. When nightlight support is
+    enabled, the automation looks for a corresponding light.*_nightlight entity for each
+    selected light. It resolves the targets before sending a single turn-on, turn-off, or
+    toggle command.
 
-    v5 — упрощение и ускорение: вместо двух параллельных веток
-    (control_normal / control_nightlight) с дублирующейся логикой
-    теперь один общий список control_entities и ОДИН вызов сервиса
-    на операцию (turn_on/turn_off/toggle). Интеграция сама рассылает
-    команды по всем entity_id из списка асинхронно — отдельный
-    `parallel:` для этого не нужен, а кода вдвое меньше.
+    For toggle, choose how to handle lights whose states differ: toggle each light, follow the
+    majority, turn them all on if any is off, or turn them all off if any is on.
 
-    Для Toggle доступен режим синхронизации состояний (majority /
-    any_off_on / any_on_off / individual) — решает проблему
-    рассинхронизации при групповом переключении.
-
-    При Transition = 0 параметр transition не передаётся: используются
-    настройки интеграции, как при обычном переключении сущности.
-    Это позволяет группам Zigbee2MQTT использовать обычные команды
-    включения/выключения без принудительного управления уровнем яркости.
+    Set Transition to 0 to use the integration's own settings. This lets Zigbee2MQTT groups
+    use normal on and off commands without forcing brightness control.
   domain: automation
+  source_url: https://github.com/eldarsudden/ha-blueprints/blob/master/universal-light-control.yaml
 
   input:
     trigger_section:
-      name: "Триггер"
+      name: "Triggers"
       icon: mdi:gesture-tap-button
       collapsed: false
       input:
         triggers:
-          name: "Триггеры"
-          description: "Один или несколько триггеров, запускающих Blueprint."
+          name: "Triggers"
+          description: "Select one or more triggers for this automation."
           selector:
             trigger: {}
 
     target_section:
-      name: "Целевые светильники"
+      name: "Lights"
       icon: mdi:lightbulb-multiple
       collapsed: false
       input:
         target:
-          name: "Lights / Areas / Devices"
-          description: >
-            Можно выбрать отдельные Light entities, устройства или Area.
+          name: "Lights, areas, or devices"
+          description: >-
+            Select light entities, devices, or areas.
           selector:
             target:
               entity:
                 domain: light
 
     control_section:
-      name: "Управление"
+      name: "Control"
       icon: mdi:light-switch
       collapsed: false
       input:
         operation:
-          name: "Операция"
+          name: "Operation"
           default: "on"
           selector:
             select:
               options:
-                - label: "Включить"
+                - label: "Turn on"
                   value: "on"
-                - label: "Выключить"
+                - label: "Turn off"
                   value: "off"
-                - label: "Переключить"
+                - label: "Toggle"
                   value: "toggle"
               mode: dropdown
 
         toggle_sync_mode:
-          name: "Режим синхронизации Toggle"
-          description: >
-            Как определять итоговое состояние при операции "Переключить",
-            если лампы находятся в разных состояниях. Игнорируется для
-            операций Включить/Выключить.
+          name: "Toggle synchronization"
+          description: >-
+            Choose what toggle does when selected lights have different states. This setting
+            applies only when toggling.
           default: "majority"
           selector:
             select:
               options:
-                - label: "Независимо (каждая лампа toggle сама по себе)"
+                - label: "Toggle each light independently"
                   value: "individual"
-                - label: "По большинству состояний"
+                - label: "Follow the majority state"
                   value: "majority"
-                - label: "Хотя бы одна выключена → включить все"
+                - label: "Turn all on if any is off"
                   value: "any_off_on"
-                - label: "Хотя бы одна включена → выключить все"
+                - label: "Turn all off if any is on"
                   value: "any_on_off"
               mode: dropdown
 
         use_nightlight:
-          name: "Учитывать Nightlight"
+          name: "Use nightlight entities"
           default: true
           selector:
             boolean: {}
 
         transition:
           name: "Transition"
-          description: >
-            0 = не передавать transition, использовать настройки интеграции.
-            Значение больше 0 задаёт длительность перехода в секундах.
+          description: >-
+            Set to 0 to use the integration's transition settings. A positive value sets the
+            transition duration in seconds.
           default: 0
           selector:
             number:
@@ -109,8 +99,8 @@ blueprint:
               mode: box
 
         brightness:
-          name: "Яркость при включении"
-          description: "0 = не изменять текущую яркость."
+          name: "Turn-on brightness"
+          description: "Set to 0 to keep the current brightness."
           default: 0
           selector:
             number:
@@ -121,42 +111,42 @@ blueprint:
               mode: slider
 
     actions_section:
-      name: "Дополнительные Actions"
+      name: "Additional actions"
       icon: mdi:script-text
       collapsed: false
       input:
         before_on:
-          name: "Перед включением"
+          name: "Before turning on"
           default: []
           selector:
             action: {}
 
         after_on:
-          name: "После включения"
+          name: "After turning on"
           default: []
           selector:
             action: {}
 
         before_off:
-          name: "Перед выключением"
+          name: "Before turning off"
           default: []
           selector:
             action: {}
 
         after_off:
-          name: "После выключения"
+          name: "After turning off"
           default: []
           selector:
             action: {}
 
         before_toggle:
-          name: "Перед Toggle"
+          name: "Before toggling"
           default: []
           selector:
             action: {}
 
         after_toggle:
-          name: "После Toggle"
+          name: "After toggling"
           default: []
           selector:
             action: {}

@@ -1,5 +1,5 @@
 blueprint:
-  name: "Light / Nightlight Cycle Control"
+  name: "Light and Nightlight Cycle Control"
   description: >-
     Control main lights and nightlights with a single button.
 
@@ -19,11 +19,12 @@ blueprint:
     off when their corresponding main lights are selected. The interval is evaluated
     on button presses; there are no scheduled mode changes.
   domain: automation
+  source_url: https://github.com/eldarsudden/ha-blueprints/blob/master/light-nightlight-cycle-control.yaml
   homeassistant:
-    min_version: 2024.10.0
+    min_version: "2024.10.0"
   input:
     button_triggers:
-      name: "Триггеры кнопки"
+      name: "Button triggers"
       description: >-
         The button press that cycles the lighting. Select the original
         MQTT device trigger with the off_b1 action, or any other trigger.
@@ -31,7 +32,7 @@ blueprint:
         trigger: {}
 
     main_lights:
-      name: "Основное освещение"
+      name: "Main lights"
       description: >-
         Select one or more main lights. Each light must belong to only
         one group: main lights or nightlights.
@@ -42,7 +43,7 @@ blueprint:
           multiple: true
 
     night_lights:
-      name: "Ночное освещение"
+      name: "Nightlights"
       description: >-
         Select one or more nightlights for the first nighttime step.
         They remain on when the main lights are added in the second step.
@@ -53,7 +54,7 @@ blueprint:
           multiple: true
 
     night_mode_switches:
-      name: "Групповой переключатель ночного режима Yeelight"
+      name: "Yeelight nightlight group switch"
       description: >-
         Optional. Select your existing group switch for Yeelight night mode,
         or individual mode switches. Turning the switch on must turn on the
@@ -72,7 +73,7 @@ blueprint:
           multiple: true
 
     night_start:
-      name: "Начало ночного интервала"
+      name: "Night schedule start"
       description: >-
         The start of the nighttime interval. During this interval,
         pressing the button when both groups are off turns on only the nightlights.
@@ -81,7 +82,7 @@ blueprint:
         time: {}
 
     night_end:
-      name: "Конец ночного интервала"
+      name: "Night schedule end"
       description: >-
         The end of the nighttime interval. Outside this interval,
         pressing the button when both groups are off turns on both groups.
@@ -91,7 +92,7 @@ blueprint:
         time: {}
 
     night_brightness_pct:
-      name: "Начальная яркость ночного освещения"
+      name: "Initial nightlight brightness"
       description: >-
         The nightlight brightness for the first nighttime step.
         Daytime operation does not override brightness.
@@ -105,7 +106,7 @@ blueprint:
           mode: slider
 
     enable_night_flash:
-      name: "Использовать вспышку при первом включении"
+      name: "Flash the first time the nightlights turn on"
       description: >-
         Optional. Request a flash during the first nighttime step.
         Disabled by default so the nightlights turn on steadily without
@@ -115,7 +116,7 @@ blueprint:
         boolean: {}
 
     night_flash:
-      name: "Вспышка при включении ночного освещения"
+      name: "Nightlight flash duration"
       description: >-
         The flash duration when the optional flash is enabled.
         The lights must support this feature. No flash is requested during
@@ -124,9 +125,9 @@ blueprint:
       selector:
         select:
           options:
-            - label: "Короткая"
+            - label: "Short"
               value: short
-            - label: "Длинная"
+            - label: "Long"
               value: long
           mode: dropdown
 

@@ -20,10 +20,10 @@ blueprint:
   domain: automation
   source_url: https://github.com/eldarsudden/ha-blueprints/blob/master/presence-device-control.yaml
   homeassistant:
-    min_version: 2024.10.0
+    min_version: "2024.10.0"
   input:
     presence_sensor:
-      name: "Датчик присутствия"
+      name: "Presence sensor"
       description: >-
         Select a presence or motion binary sensor. Its on state must mean
         presence and its off state must mean absence. A binary sensor group
@@ -37,7 +37,7 @@ blueprint:
           reorder: false
 
     controlled_entities:
-      name: "Управляемые устройства"
+      name: "Controlled devices"
       description: >-
         Select the entities to keep on during presence and turn off during
         absence. Each selected entity must support turn_on and turn_off.
@@ -58,7 +58,7 @@ blueprint:
           reorder: false
 
     absence_delay:
-      name: "Задержка выключения при отсутствии"
+      name: "Shutoff delay after vacancy"
       description: >-
         Presence must remain absent for this duration before devices are
         turned off. Returning presence cancels the pending shutdown.
@@ -72,7 +72,7 @@ blueprint:
           enable_second: true
 
     pause_timers:
-      name: "Таймер ручного приоритета (опционально)"
+      name: "Manual override timers"
       description: >-
         Select a timer helper with Restore enabled. While any selected timer
         is active, paused, unknown or unavailable, no device commands are
@@ -88,7 +88,7 @@ blueprint:
           reorder: false
 
     manual_pause_duration:
-      name: "Ручной приоритет после команды из Home Assistant"
+      name: "Manual override duration"
       description: "How long an on/off command from a signed-in user overrides presence control."
       default:
         minutes: 30

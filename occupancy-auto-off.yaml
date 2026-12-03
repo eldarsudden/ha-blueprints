@@ -17,7 +17,9 @@ blueprint:
         entity:
           filter:
             - domain: binary_sensor
-              device_class: occupancy
+              device_class:
+                - occupancy
+                - presence
     start_after_recovery:
       name: "Start the delay after sensor recovery"
       description: >-

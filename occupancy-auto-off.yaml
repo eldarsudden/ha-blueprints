@@ -1,0 +1,158 @@
+blueprint:
+  name: Освещение и вытяжка по присутствию
+  description: >-
+    Может включать выбранную подсветку при появлении человека. Выключает свет
+    после заданного времени без присутствия и опционально выключает вытяжку
+    по отдельной задержке. Дополнительные действия, например выключение зеркала
+    или пауза плееров, выполняются вместе с выключением света. Возврат
+    присутствия или потеря показаний датчика отменяют ожидающее выключение.
+  domain: automation
+  source_url: https://github.com/eldarsudden/ha-blueprints/blob/master/occupancy-auto-off.yaml
+  homeassistant:
+    min_version: "2024.10.0"
+  input:
+    occupancy_sensor:
+      name: Датчик присутствия
+      selector:
+        entity:
+          filter:
+            - domain: binary_sensor
+              device_class: occupancy
+    start_after_recovery:
+      name: Запускать отсчёт после восстановления датчика
+      description: >-
+        Включите, если отсчёт должен начинаться при любом переходе в состояние
+        «нет присутствия», в том числе из «неизвестно» или «недоступно».
+        Иначе отсчёт требует перехода из состояния «есть присутствие».
+      default: false
+      selector:
+        boolean: {}
+    light_target:
+      name: Свет для выключения при отсутствии
+      description: Выберите отдельные светильники или целую комнату.
+      selector:
+        target:
+          entity:
+            domain: light
+    light_delay:
+      name: Задержка выключения света
+      default:
+        minutes: 1
+      selector:
+        duration:
+          enable_second: true
+    light_extra_actions:
+      name: Дополнительные действия вместе с выключением света
+      description: Например, выключить реле зеркала или поставить плееры комнаты на паузу.
+      default: []
+      selector:
+        action: {}
+    presence_lighting:
+      name: Подсветка при появлении человека
+      collapsed: true
+      input:
+        presence_light_enabled:
+          name: Включать подсветку по присутствию
+          default: false
+          selector:
+            boolean: {}
+        presence_light_target:
+          name: Подсветка для включения
+          default: {}
+          selector:
+            target:
+              entity:
+                domain: light
+    exhaust:
+      name: Вытяжка
+      collapsed: true
+      input:
+        exhaust_enabled:
+          name: Выключать вытяжку
+          default: false
+          selector:
+            boolean: {}
+        exhaust_entities:
+          name: Вытяжки или их реле
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - domain: fan
+                - domain: switch
+        exhaust_delay:
+          name: Задержка выключения вытяжки
+          description: Отсчитывается с начала отсутствия, одновременно с задержкой света.
+          default:
+            minutes: 10
+          selector:
+            duration:
+              enable_second: true
+
+# Каждый таймер запускает собственную короткую ветку, даже если задержки равны.
+mode: parallel
+
+variables:
+  start_after_recovery: !input start_after_recovery
+  presence_light_target: !input presence_light_target
+  exhaust_entities: !input exhaust_entities
+
+triggers:
+  - trigger: state
+    entity_id: !input occupancy_sensor
+    to: "on"
+    enabled: !input presence_light_enabled
+    id: presence_on
+  - trigger: state
+    entity_id: !input occupancy_sensor
+    to: "off"
+    for: !input light_delay
+    id: light_off
+  - trigger: state
+    entity_id: !input occupancy_sensor
+    to: "off"
+    for: !input exhaust_delay
+    enabled: !input exhaust_enabled
+    id: exhaust_off
+
+actions:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: presence_on
+          - condition: state
+            entity_id: !input occupancy_sensor
+            state: "on"
+          - condition: template
+            value_template: "{{ presence_light_target | length > 0 }}"
+        sequence:
+          - action: light.turn_on
+            target: !input presence_light_target
+    default:
+      - condition: state
+        entity_id: !input occupancy_sensor
+        state: "off"
+      - condition: template
+        value_template: >-
+          {{ start_after_recovery or
+             (trigger is defined and trigger.from_state is defined and
+              trigger.from_state is not none and trigger.from_state.state == 'on') }}
+      - choose:
+          - conditions:
+              - condition: trigger
+                id: light_off
+            sequence:
+              - parallel:
+                  - action: light.turn_off
+                    target: !input light_target
+                  - sequence: !input light_extra_actions
+          - conditions:
+              - condition: trigger
+                id: exhaust_off
+              - condition: template
+                value_template: "{{ exhaust_entities | length > 0 }}"
+            sequence:
+              - action: homeassistant.turn_off
+                target:
+                  entity_id: !input exhaust_entities

@@ -102,9 +102,9 @@ class OpeningLimitCurve(unittest.TestCase):
         variables["close_windows"] = ["cover.automatic"]
         self.assertFalse(env.from_string(condition).render(**variables))
 
-    def readings(self, outdoor_state, outdoor_unit, apply_limit=True):
-        states = {"sensor.room": "23", "sensor.co2": "1500", "sensor.outdoor": outdoor_state}
-        units = {"sensor.room": "°C", "sensor.co2": "ppm", "sensor.outdoor": outdoor_unit}
+    def readings(self, outdoor_state, outdoor_unit, apply_limit=True, *, co2="1500", co2_unit="ppm"):
+        states = {"sensor.room": "23", "sensor.co2": co2, "sensor.outdoor": outdoor_state}
+        units = {"sensor.room": "°C", "sensor.co2": co2_unit, "sensor.outdoor": outdoor_unit}
         env = NativeEnvironment(undefined=StrictUndefined)
         env.globals.update(states=lambda entity: states[entity], state_attr=lambda entity, attr: units[entity],
                            is_number=lambda value: value not in ["unknown", "unavailable"])
@@ -138,10 +138,11 @@ class OpeningLimitCurve(unittest.TestCase):
                 with self.subTest(condition=condition["alias"], room=room, curve=curve, number=number):
                     readings = dict(air_valid=False, high=False, temperature_valid=True, temperature=room,
                                     outdoor_enabled=curve)
-                    self.assertEqual(template.render(readings=readings, ventilation_demand=True,
-                                                     periodic_due=False,
-                                                     reopening_temperature=21, windows=["cover.test"],
-                                                     sensor_opening_entity=number, outdoor_thresholds_valid=True), expected)
+                    candidates = env.from_string(self.loop["opening_windows"]).render(
+                        readings=readings, ventilation_demand=True, periodic_due=False,
+                        co2_override_demand=False, reopening_temperature=21, windows=["cover.test"],
+                        sensor_opening_entity=number, outdoor_thresholds_valid=True)
+                    self.assertEqual(template.render(opening_windows=candidates, windows=["cover.test"]), expected)
 
     def test_warm_weather_suppresses_air_closure_but_keeps_cold_protection(self):
         env = NativeEnvironment(undefined=StrictUndefined)
@@ -155,6 +156,12 @@ class OpeningLimitCurve(unittest.TestCase):
     def test_unconfigured_optional_number_still_compiles(self):
         target = self.bp["actions"][1]["repeat"]["sequence"][1]["then"][0]["target"]["entity_id"]
         self.assertEqual(target, "{{ sensor_opening_entity }}")
+
+    def test_cold_override_requires_a_valid_high_co2_reading(self):
+        for state, unit, expected in (("1000", "ppm", True), ("999", "ppm", False),
+                                      ("1500", "ppb", False), ("unavailable", "ppm", False)):
+            with self.subTest(state=state, unit=unit):
+                self.assertEqual(self.readings("5", "°C", co2=state, co2_unit=unit)["co2_high"], expected)
 
     def test_outdoor_fahrenheit_is_converted_separately(self):
         result = self.readings("32", "°F")
@@ -173,14 +180,16 @@ class OpeningLimitCurve(unittest.TestCase):
 
     def test_missing_opening_actuator_blocks_new_opening_but_not_manual_window_protection(self):
         env = NativeEnvironment(undefined=StrictUndefined)
-        variables = dict(windows=["cover.window"], readings=SimpleNamespace(air_valid=True, temperature_valid=True, high=True, temperature=23, outdoor_enabled=True),
+        windows = ["cover.window"]
+        variables = dict(windows=windows, readings=dict(temperature_valid=True, temperature=23, outdoor_enabled=True),
                          reopening_temperature=22, sensor_opening_entity="", outdoor_thresholds_valid=True,
-                         ventilation_demand=True, periodic_due=False)
+                         ventilation_demand=True, periodic_due=False, co2_override_demand=False)
         template = self.bp["conditions"][1]["value_template"]
         env.tests["is_state"] = lambda entity, state: state == "closed"
-        self.assertFalse(env.from_string(template).render(**variables))
+        candidates = env.from_string(self.loop["opening_windows"]).render(**variables)
+        self.assertFalse(env.from_string(template).render(windows=windows, opening_windows=candidates))
         env.tests["is_state"] = lambda entity, state: state == "open"
-        self.assertTrue(env.from_string(template).render(**variables))
+        self.assertTrue(env.from_string(template).render(windows=windows, opening_windows=[]))
 
 
 class PeriodicVentilation(unittest.TestCase):
@@ -240,13 +249,59 @@ class PeriodicVentilation(unittest.TestCase):
                 (22, False, "", True), (21, False, "", False), (22, True, "", False),
             ):
                 with self.subTest(condition=condition["alias"], room=room, limit=outdoor_limit):
-                    self.assertEqual(self.render(
-                        condition["value_template"], windows=list(self.windows), periodic_due=True,
-                        ventilation_demand=False, reopening_temperature=22,
-                        readings=dict(temperature_valid=True, temperature=room,
-                                      outdoor_enabled=outdoor_limit),
+                    candidates = self.render(
+                        self.loop["opening_windows"], windows=list(self.windows), periodic_due=True,
+                        ventilation_demand=False, co2_override_demand=False, reopening_temperature=22,
+                        readings=dict(temperature_valid=True, temperature=room, outdoor_enabled=outdoor_limit),
                         outdoor_thresholds_valid=True, sensor_opening_entity=actuator,
-                    ), expected)
+                    )
+                    self.assertEqual(self.render(condition["value_template"], windows=list(self.windows),
+                                                 opening_windows=candidates), expected)
+
+    def test_high_co2_can_start_and_repeat_a_cold_cycle_after_the_pause(self):
+        values = dict(windows=list(self.windows), reopening_temperature=22, minimum_temperature=20,
+                      cold_ventilation_pause=60, outdoor_thresholds_valid=True, sensor_opening_entity="",
+                      readings=dict(temperature_valid=True, temperature=19, outdoor_enabled=False,
+                                    air_valid=False, high=True, co2_high=True),
+                      periodic_due=False, warm_weather_active=False, allow_cold_co2_ventilation=True)
+        for key in ("co2_override_demand", "ventilation_demand"):
+            values[key] = self.render(self.loop[key], **values)
+        self.assertTrue(values["co2_override_demand"])
+        self.assertTrue(values["ventilation_demand"])
+        self.assertEqual(self.render(self.loop["opening_windows"], **values), list(self.windows))
+        first = next(iter(self.windows))
+
+        self.windows[first].state = "open"
+        values.update(open_windows=[first], cold_since={}, cold_close_delay=10)
+        values["cold_since"] = self.render(self.loop["cold_since"], **values)
+        self.now += 599
+        self.assertEqual(self.render(self.loop["cold_close_windows"], **values), [])
+        self.now += 1
+        self.assertEqual(self.render(self.loop["cold_close_windows"], **values), [first])
+
+        self.windows[first].state = "closed"
+        self.windows[first].last_changed = self.now
+        self.assertEqual(self.render(self.loop["opening_windows"], **values), ["cover.second"])
+        self.now += 3600
+        self.assertEqual(self.render(self.loop["opening_windows"], **values), list(self.windows))
+
+    def test_cold_override_does_not_open_for_other_demand_or_without_temperature(self):
+        for enabled, co2_high, temperature_valid, expected in (
+            (False, True, True, []),
+            (True, False, True, []),
+            (True, True, False, []),
+            (True, True, True, list(self.windows)),
+        ):
+            with self.subTest(enabled=enabled, co2_high=co2_high, temperature_valid=temperature_valid):
+                readings = dict(temperature_valid=temperature_valid, temperature=19,
+                                outdoor_enabled=False, co2_high=co2_high)
+                override = self.render(self.loop["co2_override_demand"],
+                                       allow_cold_co2_ventilation=enabled, readings=readings)
+                self.assertEqual(self.render(
+                    self.loop["opening_windows"], windows=list(self.windows), readings=readings,
+                    co2_override_demand=override, ventilation_demand=True, periodic_due=True,
+                    reopening_temperature=22, cold_ventilation_pause=30,
+                ), expected)
 
     def closure(self, deadline, *, demand=False, air_valid=True, recovered=True, cold=False, state="open"):
         scheduled, manual = self.windows

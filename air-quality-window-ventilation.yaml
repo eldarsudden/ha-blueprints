@@ -6,6 +6,11 @@ blueprint:
     readings fall to their closing thresholds. Windows opened manually stay open when air
     quality improves.
 
+    Optionally allow high CO₂ to open windows below the usual indoor opening threshold.
+    A valid indoor temperature is required so low-temperature closing can still work.
+    Below the opening threshold, a closed window must finish its configured pause before
+    the next cycle. TVOC-only, warm-weather and periodic demand still require a warm room.
+
     Optional warm-weather ventilation opens windows even when air quality is normal and keeps
     them open while every selected outdoor sensor meets the warm-weather threshold. The room
     must still be warm enough to open, and the low indoor temperature protection stays active.
@@ -20,14 +25,16 @@ blueprint:
     early. Periodic ventilation can run without CO₂ or TVOC sensors.
 
     Low indoor temperature closes each window, including manually opened windows, after the
-    room has stayed below the closing threshold for the configured delay. The delay starts
+    room has stayed at or below the closing threshold for the configured delay. The delay starts
     separately for each window when the room gets cold or when that window opens in an already
     cold room. Warming the room cancels the delay. CO₂ and TVOC changes leave it running.
 
-    Missing or invalid air quality readings prevent opening on air quality. Closing on air
-    quality requires valid readings from all selected air quality sensors. Warm-weather
-    opening can run without air quality readings. The low-temperature timer uses only the
-    indoor temperature sensors and restarts if valid readings are lost and later return.
+    Standard air quality opening requires valid readings from all selected air quality sensors.
+    With the high CO₂ option enabled, a valid high CO₂ reading is sufficient to request
+    ventilation. Closing on air quality still requires valid readings from all selected air
+    quality sensors. Warm-weather opening can run without air quality readings. The
+    low-temperature timer uses only indoor temperature sensors and restarts when valid
+    readings return after an interruption.
 
     After a Home Assistant restart or an automation reload, open windows are treated as
     manually opened and any active periodic cycle ends. The low-temperature delay starts
@@ -385,10 +392,34 @@ blueprint:
               step: 0.5
               unit_of_measurement: °C
               mode: box
+        allow_cold_co2_ventilation:
+          name: "Allow opening on high CO₂ in a cold room"
+          description: >-
+            Allow a valid high CO₂ reading to open windows below the indoor opening threshold.
+            Select a working indoor temperature sensor to keep low-temperature closing active.
+            Set a positive closing delay for a ventilation cycle when the room is already at
+            or below the closing threshold. A zero delay closes the window immediately.
+          default: false
+          selector:
+            boolean: {}
+        cold_ventilation_pause:
+          name: "Pause between cold CO₂ ventilation cycles"
+          description: >-
+            Below the indoor opening threshold, wait this many minutes from the time each
+            window last became closed. Once the room reaches the opening threshold, the pause
+            no longer applies. Home Assistant may restart the pause after a restart.
+          default: 30
+          selector:
+            number:
+              min: 1
+              max: 1440
+              step: 1
+              unit_of_measurement: "min"
+              mode: box
         temperature_close_delay:
           name: "Low-temperature closing delay"
           description: >-
-            Minutes the room must stay below the closing threshold before a window closes,
+            Minutes the room must stay at or below the closing threshold before a window closes,
             even when CO₂ or TVOC is high. Warming the room above the threshold cancels the
             delay. Set to 0 for immediate closing. Air quality changes leave the delay
             running. No timer helper is required. A Home Assistant restart or automation
@@ -442,6 +473,8 @@ variables:
   minimum_temperature: !input temperature_close_threshold
   reopening_temperature: !input temperature_reopen_threshold
   cold_close_delay: !input temperature_close_delay
+  allow_cold_co2_ventilation: !input allow_cold_co2_ventilation
+  cold_ventilation_pause: !input cold_ventilation_pause
   sensor_opening_entity: !input sensor_opening_entity
   sensor_opening_percentage: !input sensor_opening_percentage
   outdoor_temperature_entities: !input outdoor_temperature_sensors
@@ -465,7 +498,7 @@ variables:
     {{ candidates | reject('in', outdoor_temperature_entities) | list }}
   readings: &readings_template >-
     {% set ns = namespace(air_valid=true, temperature_valid=true, errors=[],
-                          high=false, recovered=true, high_sources=[],
+                          high=false, co2_high=false, recovered=true, high_sources=[],
                           temperatures=[], tvoc_units=[], outdoor_values=[], outdoor_valid=true) %}
     {% for entity in co2_entities + tvoc_entities %}
       {% set value = states(entity) %}
@@ -484,6 +517,7 @@ variables:
           {% endif %}
           {% set ns.high = ns.high or value >= co2_open | float %}
           {% if value >= co2_open | float %}
+            {% set ns.co2_high = ns.co2_high or unit == 'ppm' %}
             {% set ns.high_sources = ns.high_sources
                + ['CO₂ (' ~ entity ~ '): ' ~ value ~ ' ppm ≥ ' ~ co2_open ~ ' ppm'] %}
           {% endif %}
@@ -542,7 +576,8 @@ variables:
     {% set temperature_valid = ns.temperature_valid and ns.temperatures | count > 0 %}
     {{ dict(valid=air_valid and temperature_valid,
             air_valid=air_valid, temperature_valid=temperature_valid,
-            errors=ns.errors, high=ns.high, high_sources=ns.high_sources, recovered=ns.recovered,
+            errors=ns.errors, high=ns.high, co2_high=ns.co2_high, high_sources=ns.high_sources,
+            recovered=ns.recovered,
             temperature=ns.temperatures | min if ns.temperatures | count > 0 else none,
             outdoor_enabled=apply_outdoor_opening_limit and outdoor_temperature_entities | count > 0,
             outdoor_valid=ns.outdoor_valid and ns.outdoor_values | count > 0,
@@ -562,8 +597,31 @@ variables:
     {% else %}
       {{ false }}
     {% endif %}
+  co2_override_demand: &co2_override_demand_template >-
+    {{ allow_cold_co2_ventilation and readings.co2_high }}
   ventilation_demand: &ventilation_demand_template >-
-    {{ warm_weather_active or (readings.air_valid and readings.high) }}
+    {{ warm_weather_active or (readings.air_valid and readings.high) or co2_override_demand }}
+  opening_windows: &opening_windows_template >-
+    {% set closed = windows | select('is_state', 'closed') | list -%}
+    {% if readings.temperature_valid and (not readings.outdoor_enabled
+          or (sensor_opening_entity | length > 0 and outdoor_thresholds_valid)) -%}
+      {%- if readings.temperature >= reopening_temperature | float -%}
+        {{ closed if ventilation_demand or periodic_due else [] }}
+      {%- elif co2_override_demand -%}
+        {%- set ns = namespace(windows=[]) -%}
+        {%- for window in closed -%}
+          {%- if as_timestamp(now()) - as_timestamp(states[window].last_changed)
+                >= cold_ventilation_pause | float * 60 -%}
+            {%- set ns.windows = ns.windows + [window] -%}
+          {%- endif -%}
+        {%- endfor -%}
+        {{ ns.windows }}
+      {%- else -%}
+        {{ [] }}
+      {%- endif -%}
+    {%- else -%}
+      {{ [] }}
+    {%- endif -%}
 
 conditions:
   - condition: template
@@ -582,12 +640,7 @@ conditions:
     value_template: >-
       {{ windows | select('is_state', 'open') | list | count > 0
          or windows | select('is_state', 'opening') | list | count > 0
-         or (readings.temperature_valid
-             and (ventilation_demand or periodic_due)
-             and readings.temperature >= reopening_temperature | float
-             and (not readings.outdoor_enabled
-                  or (sensor_opening_entity | length > 0 and outdoor_thresholds_valid))
-             and windows | select('is_state', 'closed') | list | count > 0) }}
+         or opening_windows | count > 0 }}
 
 actions:
   - variables:
@@ -610,7 +663,9 @@ actions:
             readings: *readings_template
             warm_weather_active: *warm_weather_active_template
             periodic_due: *periodic_due_template
+            co2_override_demand: *co2_override_demand_template
             ventilation_demand: *ventilation_demand_template
+            opening_windows: *opening_windows_template
             nominal_outdoor_band: >-
               {% if not readings.outdoor_enabled %}0
               {% elif not readings.outdoor_valid or not outdoor_thresholds_valid %}3
@@ -769,16 +824,8 @@ actions:
             - conditions:
                 - condition: template
                   alias: "Check the opening conditions"
-                  value_template: >-
-                    {{ readings.temperature_valid
-                       and (ventilation_demand or periodic_due)
-                       and readings.temperature >= reopening_temperature | float
-                       and (not readings.outdoor_enabled
-                            or (sensor_opening_entity | length > 0 and outdoor_thresholds_valid))
-                       and windows | select('is_state', 'closed') | list | count > 0 }}
+                  value_template: "{{ opening_windows | count > 0 }}"
               sequence:
-                - variables:
-                    closed_windows: "{{ windows | select('is_state', 'closed') | list }}"
                 - choose:
                     - conditions:
                         - condition: template
@@ -794,11 +841,11 @@ actions:
                         - delay:
                             seconds: 1
                 - repeat:
-                    for_each: "{{ closed_windows }}"
+                    for_each: "{{ opening_windows }}"
                     sequence:
                       - condition: template
-                        alias: "Confirm the window is still closed for periodic ventilation"
-                        value_template: "{{ ventilation_demand or is_state(repeat.item, 'closed') }}"
+                        alias: "Confirm the window is still closed"
+                        value_template: "{{ is_state(repeat.item, 'closed') }}"
                       - action: logbook.log
                         continue_on_error: true
                         data:
@@ -807,7 +854,9 @@ actions:
                           domain: cover
                           message: >-
                             Команда открытия:
-                            {% if warm_weather_active %}
+                            {% if readings.temperature < reopening_temperature | float %}
+                              высокий CO₂ при комнатной температуре {{ readings.temperature }} °C.
+                            {% elif warm_weather_active %}
                               непрерывное проветривание — уличная температура
                               {{ readings.outdoor_temperature }} °C ≥ {{ warm_outdoor_threshold }} °C.
                             {% elif not ventilation_demand %}
@@ -815,7 +864,9 @@ actions:
                             {% else %}
                               {{ readings.high_sources | join('; ') }}.
                             {% endif %}
-                            Температура {{ readings.temperature }} °C ≥ {{ reopening_temperature }} °C.
+                            {% if readings.temperature >= reopening_temperature | float %}
+                              Температура {{ readings.temperature }} °C ≥ {{ reopening_temperature }} °C.
+                            {% endif %}
                       - variables:
                           automatic_windows: "{{ (automatic_windows + [repeat.item]) | unique | list }}"
                           periodic_deadlines: >-

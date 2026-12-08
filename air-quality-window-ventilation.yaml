@@ -13,6 +13,12 @@ blueprint:
     already normal, the automation closes the windows it opened. Missing or invalid outdoor
     readings also restore normal air quality control.
 
+    Optional periodic ventilation opens the windows after all selected windows have remained
+    closed for the configured interval. It uses the same indoor opening threshold and opening
+    limit. At the end of the cycle it closes the windows it opened, unless high CO₂ or TVOC
+    or warm weather calls for continued ventilation. Low indoor temperature can end the cycle
+    early. Periodic ventilation can run without CO₂ or TVOC sensors.
+
     Low indoor temperature closes each window, including manually opened windows, after the
     room has stayed below the closing threshold for the configured delay. The delay starts
     separately for each window when the room gets cold or when that window opens in an already
@@ -24,7 +30,8 @@ blueprint:
     indoor temperature sensors and restarts if valid readings are lost and later return.
 
     After a Home Assistant restart or an automation reload, open windows are treated as
-    manually opened and the low-temperature delay starts over. A timer helper is unnecessary.
+    manually opened and any active periodic cycle ends. The low-temperature delay starts
+    over. A timer helper is unnecessary.
     The automation checks readings when sensors change and once per minute. A run appears in
     Activity when a window is open or when the conditions for opening are met. The reason for
     each command appears in the activity for the affected window. Commands are spaced one
@@ -299,6 +306,43 @@ blueprint:
               unit_of_measurement: "°C"
               mode: box
 
+    periodic_section:
+      name: "Periodic ventilation"
+      icon: mdi:timer-outline
+      collapsed: true
+      input:
+        periodic_ventilation_enabled:
+          name: "Enable periodic ventilation"
+          default: false
+          selector:
+            boolean: {}
+        periodic_interval_minutes:
+          name: "Interval between ventilation cycles"
+          description: >-
+            Minutes all selected windows must stay closed before a periodic cycle can start.
+            The automation checks the interval at least once per minute.
+          default: 120
+          selector:
+            number:
+              min: 1
+              max: 1440
+              step: 1
+              unit_of_measurement: "min"
+              mode: box
+        periodic_duration_minutes:
+          name: "Periodic ventilation duration"
+          description: >-
+            Minutes to ventilate, counted from the opening command. Temperature protection
+            can close the windows sooner. High CO₂ or TVOC or warm weather can keep them open.
+          default: 10
+          selector:
+            number:
+              min: 1
+              max: 60
+              step: 1
+              unit_of_measurement: "min"
+              mode: box
+
     temperature_section:
       name: "Indoor temperature"
       icon: mdi:home-thermometer
@@ -404,6 +448,9 @@ variables:
   apply_outdoor_opening_limit: !input apply_outdoor_opening_limit
   keep_open_in_warm_weather: !input keep_open_in_warm_weather
   warm_outdoor_threshold: !input warm_outdoor_threshold
+  periodic_ventilation_enabled: !input periodic_ventilation_enabled
+  periodic_interval_minutes: !input periodic_interval_minutes
+  periodic_duration_minutes: !input periodic_duration_minutes
   outdoor_warm: !input outdoor_warm_threshold
   outdoor_cool: !input outdoor_cool_threshold
   outdoor_cold: !input outdoor_cold_threshold
@@ -504,13 +551,26 @@ variables:
   warm_weather_active: &warm_weather_active_template >-
     {{ keep_open_in_warm_weather and readings.outdoor_valid
        and readings.outdoor_temperature >= warm_outdoor_threshold | float }}
+  periodic_due: &periodic_due_template >-
+    {% if periodic_ventilation_enabled and windows | count > 0
+          and windows | reject('is_state', 'closed') | list | count == 0 %}
+      {% set ns = namespace(closed_since=0) %}
+      {% for window in windows %}
+        {% set ns.closed_since = [ns.closed_since, as_timestamp(states[window].last_changed)] | max %}
+      {% endfor %}
+      {{ as_timestamp(now()) - ns.closed_since >= periodic_interval_minutes | float * 60 }}
+    {% else %}
+      {{ false }}
+    {% endif %}
+  ventilation_demand: &ventilation_demand_template >-
+    {{ warm_weather_active or (readings.air_valid and readings.high) }}
 
 conditions:
   - condition: template
     alias: "Check that sensors and thresholds are configured"
     value_template: >-
       {{ windows | count > 0
-         and co2_entities | count + tvoc_entities | count > 0
+         and (periodic_ventilation_enabled or co2_entities | count + tvoc_entities | count > 0)
          and (co2_entities | count == 0 or co2_open | float > co2_close | float)
          and (tvoc_entities | count == 0 or tvoc_open | float > tvoc_close | float)
          and reopening_temperature | float > minimum_temperature | float }}
@@ -523,7 +583,7 @@ conditions:
       {{ windows | select('is_state', 'open') | list | count > 0
          or windows | select('is_state', 'opening') | list | count > 0
          or (readings.temperature_valid
-             and (warm_weather_active or (readings.air_valid and readings.high))
+             and (ventilation_demand or periodic_due)
              and readings.temperature >= reopening_temperature | float
              and (not readings.outdoor_enabled
                   or (sensor_opening_entity | length > 0 and outdoor_thresholds_valid))
@@ -533,6 +593,7 @@ actions:
   - variables:
       cold_since: {}
       automatic_windows: []
+      periodic_deadlines: {}
       outdoor_band: null
       warming_since: null
       warming_target: null
@@ -548,6 +609,8 @@ actions:
             observed_states: "{{ observed_entities | map('states') | list }}"
             readings: *readings_template
             warm_weather_active: *warm_weather_active_template
+            periodic_due: *periodic_due_template
+            ventilation_demand: *ventilation_demand_template
             nominal_outdoor_band: >-
               {% if not readings.outdoor_enabled %}0
               {% elif not readings.outdoor_valid or not outdoor_thresholds_valid %}3
@@ -585,7 +648,20 @@ actions:
             open_windows: >-
               {{ windows | select('is_state', 'open') | list
                  + windows | select('is_state', 'opening') | list }}
-            automatic_windows: "{{ automatic_windows | select('in', open_windows) | list }}"
+            # Keep ownership through unavailable states. At expiry, ongoing demand takes
+            # over and the window returns to the regular closing rules.
+            periodic_deadlines: >-
+              {% set ns = namespace(items=[]) %}
+              {% for window, deadline in periodic_deadlines.items() %}
+                {% if states(window) not in ['closed', 'closing']
+                      and not (window in open_windows and as_timestamp(now()) >= deadline
+                               and ventilation_demand) %}
+                  {% set ns.items = ns.items + [(window, deadline)] %}
+                {% endif %}
+              {% endfor %}
+              {{ dict(ns.items) }}
+            automatic_windows: >-
+              {{ automatic_windows | select('in', open_windows + (periodic_deadlines | list)) | list }}
             cold_since: >-
               {% set ns = namespace(items=[]) %}
               {% if readings.temperature_valid and readings.temperature <= minimum_temperature | float %}
@@ -602,9 +678,18 @@ actions:
                 {% endif %}
               {% endfor %}
               {{ ns.windows }}
+            periodic_close_windows: >-
+              {% set ns = namespace(windows=[]) %}
+              {% for window, deadline in periodic_deadlines.items() %}
+                {% if window in open_windows and as_timestamp(now()) >= deadline %}
+                  {% set ns.windows = ns.windows + [window] %}
+                {% endif %}
+              {% endfor %}
+              {{ ns.windows }}
             close_windows: >-
-              {{ (cold_close_windows
-                  + (automatic_windows if readings.air_valid and readings.recovered and not warm_weather_active else []))
+              {{ (cold_close_windows + periodic_close_windows
+                  + (automatic_windows | reject('in', periodic_deadlines) | list
+                     if readings.air_valid and readings.recovered and not warm_weather_active else []))
                  | unique | list }}
 
         # Only windows opened by this run are adjusted. The base above comes
@@ -645,7 +730,7 @@ actions:
         - choose:
             - conditions:
                 - condition: template
-                  alias: "Check for normal air quality or an elapsed low-temperature delay"
+                  alias: "Check for windows due to close"
                   value_template: "{{ close_windows | count > 0 }}"
               sequence:
                 - repeat:
@@ -662,6 +747,8 @@ actions:
                             {% if repeat.item in cold_close_windows %}
                               температура {{ readings.temperature }} °C ≤ {{ minimum_temperature }} °C
                               в течение {{ cold_close_delay }} мин.
+                            {% elif repeat.item in periodic_close_windows %}
+                              прошло {{ periodic_duration_minutes }} мин. периодического проветривания.
                             {% else %}
                               все выбранные показатели CO₂/TVOC снизились до порогов закрытия.
                             {% endif %}
@@ -673,16 +760,18 @@ actions:
                           seconds: 1
                 - if:
                     - condition: template
-                      value_template: "{{ close_windows | count == open_windows | count }}"
+                      value_template: >-
+                        {{ close_windows | count == open_windows | count
+                           and periodic_deadlines | count == 0 }}
                   then:
                     - stop: "Проветривание завершено"
 
             - conditions:
                 - condition: template
-                  alias: "Check indoor temperature, air quality, and warm-weather conditions"
+                  alias: "Check the opening conditions"
                   value_template: >-
                     {{ readings.temperature_valid
-                       and (warm_weather_active or (readings.air_valid and readings.high))
+                       and (ventilation_demand or periodic_due)
                        and readings.temperature >= reopening_temperature | float
                        and (not readings.outdoor_enabled
                             or (sensor_opening_entity | length > 0 and outdoor_thresholds_valid))
@@ -707,6 +796,9 @@ actions:
                 - repeat:
                     for_each: "{{ closed_windows }}"
                     sequence:
+                      - condition: template
+                        alias: "Confirm the window is still closed for periodic ventilation"
+                        value_template: "{{ ventilation_demand or is_state(repeat.item, 'closed') }}"
                       - action: logbook.log
                         continue_on_error: true
                         data:
@@ -718,12 +810,18 @@ actions:
                             {% if warm_weather_active %}
                               непрерывное проветривание — уличная температура
                               {{ readings.outdoor_temperature }} °C ≥ {{ warm_outdoor_threshold }} °C.
+                            {% elif not ventilation_demand %}
+                              периодическое проветривание на {{ periodic_duration_minutes }} мин.
                             {% else %}
                               {{ readings.high_sources | join('; ') }}.
                             {% endif %}
                             Температура {{ readings.temperature }} °C ≥ {{ reopening_temperature }} °C.
                       - variables:
                           automatic_windows: "{{ (automatic_windows + [repeat.item]) | unique | list }}"
+                          periodic_deadlines: >-
+                            {{ dict(periodic_deadlines.items() | list
+                                    + [(repeat.item, as_timestamp(now()) + periodic_duration_minutes | float * 60)])
+                               if not ventilation_demand else periodic_deadlines }}
                       - action: cover.open_cover
                         continue_on_error: true
                         target:
@@ -735,7 +833,8 @@ actions:
             - condition: template
               value_template: >-
                 {{ windows | select('is_state', 'open') | list | count == 0
-                   and windows | select('is_state', 'opening') | list | count == 0 }}
+                   and windows | select('is_state', 'opening') | list | count == 0
+                   and periodic_deadlines | count == 0 }}
           then:
             - stop: "Открытых окон нет"
 
@@ -746,6 +845,12 @@ actions:
               {% set ns = namespace(delays=[60]) %}
               {% for started in cold_since.values() %}
                 {% set remaining = cold_close_delay | float * 60 - (as_timestamp(now()) - started) %}
+                {% if remaining > 0 %}
+                  {% set ns.delays = ns.delays + [remaining] %}
+                {% endif %}
+              {% endfor %}
+              {% for deadline in periodic_deadlines.values() %}
+                {% set remaining = deadline - as_timestamp(now()) %}
                 {% if remaining > 0 %}
                   {% set ns.delays = ns.delays + [remaining] %}
                 {% endif %}

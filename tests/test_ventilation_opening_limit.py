@@ -138,7 +138,8 @@ class OpeningLimitCurve(unittest.TestCase):
                 with self.subTest(condition=condition["alias"], room=room, curve=curve, number=number):
                     readings = dict(air_valid=False, high=False, temperature_valid=True, temperature=room,
                                     outdoor_enabled=curve)
-                    self.assertEqual(template.render(readings=readings, warm_weather_active=True,
+                    self.assertEqual(template.render(readings=readings, ventilation_demand=True,
+                                                     periodic_due=False,
                                                      reopening_temperature=21, windows=["cover.test"],
                                                      sensor_opening_entity=number, outdoor_thresholds_valid=True), expected)
 
@@ -148,6 +149,7 @@ class OpeningLimitCurve(unittest.TestCase):
         for warm, expected in [(True, ["cover.cold"]), (False, ["cover.cold", "cover.auto"])]:
             self.assertEqual(template.render(readings=dict(air_valid=True, recovered=True),
                                              automatic_windows=["cover.auto"], cold_close_windows=["cover.cold"],
+                                             periodic_deadlines={}, periodic_close_windows=[],
                                              warm_weather_active=warm), expected)
 
     def test_unconfigured_optional_number_still_compiles(self):
@@ -172,12 +174,116 @@ class OpeningLimitCurve(unittest.TestCase):
     def test_missing_opening_actuator_blocks_new_opening_but_not_manual_window_protection(self):
         env = NativeEnvironment(undefined=StrictUndefined)
         variables = dict(windows=["cover.window"], readings=SimpleNamespace(air_valid=True, temperature_valid=True, high=True, temperature=23, outdoor_enabled=True),
-                         reopening_temperature=22, sensor_opening_entity="", outdoor_thresholds_valid=True, warm_weather_active=False)
+                         reopening_temperature=22, sensor_opening_entity="", outdoor_thresholds_valid=True,
+                         ventilation_demand=True, periodic_due=False)
         template = self.bp["conditions"][1]["value_template"]
         env.tests["is_state"] = lambda entity, state: state == "closed"
         self.assertFalse(env.from_string(template).render(**variables))
         env.tests["is_state"] = lambda entity, state: state == "open"
         self.assertTrue(env.from_string(template).render(**variables))
+
+
+class PeriodicVentilation(unittest.TestCase):
+    class CoverStates(dict):
+        def __call__(self, entity):
+            return self[entity].state
+
+    @classmethod
+    def setUpClass(cls):
+        cls.bp = load("air-quality-window-ventilation.yaml")
+        cls.sequence = cls.bp["actions"][1]["repeat"]["sequence"]
+        cls.loop = cls.sequence[0]["variables"]
+
+    def setUp(self):
+        self.env = NativeEnvironment(undefined=StrictUndefined)
+        self.now = 7200
+        self.windows = self.CoverStates({
+            "cover.first": SimpleNamespace(state="closed", last_changed=0),
+            "cover.second": SimpleNamespace(state="closed", last_changed=60),
+        })
+        self.env.globals.update(
+            now=lambda: self.now,
+            as_timestamp=lambda value: value,
+            states=self.windows,
+        )
+        self.env.tests["is_state"] = lambda entity, state: self.windows[entity].state == state
+
+    def render(self, template, **values):
+        result = self.env.from_string(template).render(**values)
+        return ast.literal_eval(result.strip()) if isinstance(result, str) else result
+
+    def test_interval_starts_when_last_window_closes(self):
+        template = self.bp["variables"]["periodic_due"]
+        values = dict(windows=list(self.windows), periodic_ventilation_enabled=True,
+                      periodic_interval_minutes=120)
+        self.assertFalse(self.render(template, **values))
+        self.now = 7260
+        self.assertTrue(self.render(template, **values))
+        for state in ("open", "opening", "closing", "unavailable"):
+            self.windows["cover.first"].state = state
+            self.assertFalse(self.render(template, **values))
+        self.windows["cover.first"].state = "closed"
+        values["periodic_ventilation_enabled"] = False
+        self.assertFalse(self.render(template, **values))
+
+    def test_periodic_mode_can_run_without_air_quality_sensors(self):
+        condition = self.bp["conditions"][0]["value_template"]
+        values = dict(windows=list(self.windows), co2_entities=[], tvoc_entities=[],
+                      reopening_temperature=22, minimum_temperature=20)
+        self.assertTrue(self.render(condition, periodic_ventilation_enabled=True, **values))
+        self.assertFalse(self.render(condition, periodic_ventilation_enabled=False, **values))
+
+    def test_periodic_opening_still_requires_room_heat_and_opening_limit(self):
+        opening = next(action["choose"][1] for action in self.sequence if "choose" in action)
+        for condition in (self.bp["conditions"][1], opening["conditions"][0]):
+            for room, outdoor_limit, actuator, expected in (
+                (22, False, "", True), (21, False, "", False), (22, True, "", False),
+            ):
+                with self.subTest(condition=condition["alias"], room=room, limit=outdoor_limit):
+                    self.assertEqual(self.render(
+                        condition["value_template"], windows=list(self.windows), periodic_due=True,
+                        ventilation_demand=False, reopening_temperature=22,
+                        readings=dict(temperature_valid=True, temperature=room,
+                                      outdoor_enabled=outdoor_limit),
+                        outdoor_thresholds_valid=True, sensor_opening_entity=actuator,
+                    ), expected)
+
+    def closure(self, deadline, *, demand=False, air_valid=True, recovered=True, cold=False, state="open"):
+        scheduled, manual = self.windows
+        self.windows[scheduled].state = state
+        self.windows[manual].state = "open"
+        values = dict(periodic_deadlines={scheduled: deadline}, automatic_windows=[scheduled],
+                      open_windows=[entity for entity in self.windows if self.windows[entity].state == "open"],
+                      ventilation_demand=demand, warm_weather_active=False,
+                      readings=dict(air_valid=air_valid, recovered=recovered),
+                      cold_close_windows=[scheduled, manual] if cold else [])
+        for key in ("periodic_deadlines", "automatic_windows", "periodic_close_windows", "close_windows"):
+            values[key] = self.render(self.loop[key], **values)
+        return values
+
+    def test_only_cycle_windows_close_at_the_deadline(self):
+        self.assertEqual(self.closure(7201)["close_windows"], [])
+        self.assertEqual(self.closure(7200, recovered=False)["close_windows"], ["cover.first"])
+        self.assertEqual(self.closure(7200, air_valid=False)["close_windows"], ["cover.first"])
+        self.assertEqual(self.closure(7201, cold=True)["close_windows"], list(self.windows))
+
+    def test_active_demand_takes_over_at_expiry(self):
+        values = self.closure(7200, demand=True, recovered=False)
+        self.assertEqual(values["periodic_deadlines"], {})
+        self.assertEqual(values["automatic_windows"], ["cover.first"])
+        self.assertEqual(values["close_windows"], [])
+
+    def test_window_unavailability_preserves_the_deadline_until_it_can_close(self):
+        values = self.closure(7200, state="unavailable")
+        self.assertEqual(values["periodic_deadlines"], {"cover.first": 7200})
+        self.assertEqual(values["close_windows"], [])
+        self.assertEqual(self.closure(7200, state="closed")["periodic_deadlines"], {})
+
+    def test_wait_wakes_at_the_next_deadline(self):
+        wait = next(action for action in self.sequence if "wait_template" in action)
+        self.assertEqual(self.render(wait["timeout"]["seconds"],
+                                     periodic_deadlines={"cover.first": 7217},
+                                     cold_since={}, cold_close_delay=0), 17)
 
 
 if __name__ == "__main__":

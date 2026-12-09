@@ -221,19 +221,41 @@ class PeriodicVentilation(unittest.TestCase):
         result = self.env.from_string(template).render(**values)
         return ast.literal_eval(result.strip()) if isinstance(result, str) else result
 
-    def test_interval_starts_when_last_window_closes(self):
+    def test_only_clock_ticks_start_a_scheduled_cycle(self):
         template = self.bp["variables"]["periodic_due"]
-        values = dict(windows=list(self.windows), periodic_ventilation_enabled=True,
-                      periodic_interval_minutes=120)
+        values = dict(periodic_ventilation_enabled=True, periodic_interval_minutes=120)
+        self.env.globals.update(as_local=lambda value: value, as_datetime=datetime.fromisoformat)
+        tick_id = next(trigger["id"] for trigger in self.bp["triggers"]
+                       if trigger["trigger"] == "time_pattern")
+        slot = datetime(2026, 12, 9, 14)
         self.assertFalse(self.render(template, **values))
-        self.now = 7260
-        self.assertTrue(self.render(template, **values))
-        for state in ("open", "opening", "closing", "unavailable"):
-            self.windows["cover.first"].state = state
-            self.assertFalse(self.render(template, **values))
-        self.windows["cover.first"].state = "closed"
+        self.assertFalse(self.render(template, trigger=dict(platform=None), **values))
+        self.assertFalse(self.render(template, trigger=dict(id="startup", now=slot), **values))
+        self.assertFalse(self.render(template, trigger=dict(id=tick_id, now=slot.replace(minute=1)), **values))
+        self.assertTrue(self.render(template, trigger=dict(id=tick_id, now=slot), **values))
+        self.assertFalse(self.render(template, trigger=dict(id=tick_id, now=slot.replace(fold=1)), **values))
         values["periodic_ventilation_enabled"] = False
-        self.assertFalse(self.render(template, **values))
+        self.assertFalse(self.render(template, trigger=dict(id=tick_id, now=slot), **values))
+
+    def test_interval_continues_across_midnight(self):
+        template = self.bp["variables"]["periodic_due"]
+        self.env.globals.update(as_local=lambda value: value, as_datetime=datetime.fromisoformat)
+        for date, expected in (("1970-01-01T23:20", True), ("1970-01-02T00:00", False),
+                               ("1970-01-02T00:10", True)):
+            self.assertEqual(self.render(
+                template, trigger=dict(id="minute_tick", now=datetime.fromisoformat(date)),
+                periodic_ventilation_enabled=True, periodic_interval_minutes=50,
+            ), expected)
+
+    def test_scheduled_run_only_opens_once_and_requires_all_windows_closed(self):
+        self.assertTrue(self.render(self.loop["periodic_due"], periodic_due=True, repeat=dict(first=True)))
+        self.assertFalse(self.render(self.loop["periodic_due"], periodic_due=True, repeat=dict(first=False)))
+        self.windows["cover.first"].state = "open"
+        self.assertEqual(self.render(
+            self.loop["opening_windows"], windows=list(self.windows), periodic_due=True,
+            ventilation_demand=False, co2_override_demand=False, reopening_temperature=22,
+            readings=dict(temperature_valid=True, temperature=23, outdoor_enabled=False),
+        ), [])
 
     def test_periodic_mode_can_run_without_air_quality_sensors(self):
         condition = self.bp["conditions"][0]["value_template"]

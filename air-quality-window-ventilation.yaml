@@ -18,11 +18,13 @@ blueprint:
     already normal, the automation closes the windows it opened. Missing or invalid outdoor
     readings also restore normal air quality control.
 
-    Optional periodic ventilation opens the windows after all selected windows have remained
-    closed for the configured interval. It uses the same indoor opening threshold and opening
-    limit. At the end of the cycle it closes the windows it opened, unless high CO₂ or TVOC
-    or warm weather calls for continued ventilation. Low indoor temperature can end the cycle
-    early. Periodic ventilation can run without CO₂ or TVOC sensors.
+    Optional periodic ventilation opens the windows on a fixed schedule in Home Assistant's
+    local time. At each scheduled time, all selected windows must be closed and the indoor
+    opening threshold and opening limit still apply. Home Assistant skips missed times and
+    resumes the same schedule after a restart. At the end of the cycle it closes the windows
+    it opened, unless high CO₂ or TVOC or warm weather calls for continued ventilation. Low
+    indoor temperature can end the cycle early. Periodic ventilation can run without CO₂ or
+    TVOC sensors.
 
     Low indoor temperature closes each window, including manually opened windows, after the
     room has stayed at or below the closing threshold for the configured delay. The delay starts
@@ -324,10 +326,12 @@ blueprint:
           selector:
             boolean: {}
         periodic_interval_minutes:
-          name: "Interval between ventilation cycles"
+          name: "Scheduled ventilation interval"
           description: >-
-            Minutes all selected windows must stay closed before a periodic cycle can start.
-            The automation checks the interval at least once per minute.
+            Minutes between scheduled openings in Home Assistant's local time. For example,
+            120 schedules 00:00, 02:00, 04:00, and so on. The interval continues across
+            midnight. A restart, a window closing, or a skipped opening leaves the schedule
+            in place.
           default: 120
           selector:
             number:
@@ -458,6 +462,7 @@ triggers:
     event: start
   # Проверка также находит датчики температуры, добавленные в Area.
   - trigger: time_pattern
+    id: "minute_tick"
     minutes: "/1"
 
 variables:
@@ -586,14 +591,14 @@ variables:
   warm_weather_active: &warm_weather_active_template >-
     {{ keep_open_in_warm_weather and readings.outdoor_valid
        and readings.outdoor_temperature >= warm_outdoor_threshold | float }}
-  periodic_due: &periodic_due_template >-
-    {% if periodic_ventilation_enabled and windows | count > 0
-          and windows | reject('is_state', 'closed') | list | count == 0 %}
-      {% set ns = namespace(closed_since=0) %}
-      {% for window in windows %}
-        {% set ns.closed_since = [ns.closed_since, as_timestamp(states[window].last_changed)] | max %}
-      {% endfor %}
-      {{ as_timestamp(now()) - ns.closed_since >= periodic_interval_minutes | float * 60 }}
+  # Count local calendar minutes from a fixed date so arbitrary intervals continue across midnight.
+  periodic_due: >-
+    {% if periodic_ventilation_enabled and trigger is defined
+          and trigger.id | default('') == 'minute_tick' %}
+      {% set slot = as_local(trigger.now) %}
+      {% set day = slot.toordinal() - as_datetime('1970-01-01').toordinal() %}
+      {% set minute = day * 1440 + slot.hour * 60 + slot.minute %}
+      {{ slot.fold == 0 and minute % (periodic_interval_minutes | int) == 0 }}
     {% else %}
       {{ false }}
     {% endif %}
@@ -606,7 +611,7 @@ variables:
     {% if readings.temperature_valid and (not readings.outdoor_enabled
           or (sensor_opening_entity | length > 0 and outdoor_thresholds_valid)) -%}
       {%- if readings.temperature >= reopening_temperature | float -%}
-        {{ closed if ventilation_demand or periodic_due else [] }}
+        {{ closed if ventilation_demand or (periodic_due and closed | count == windows | count) else [] }}
       {%- elif co2_override_demand -%}
         {%- set ns = namespace(windows=[]) -%}
         {%- for window in closed -%}
@@ -662,7 +667,8 @@ actions:
             observed_states: "{{ observed_entities | map('states') | list }}"
             readings: *readings_template
             warm_weather_active: *warm_weather_active_template
-            periodic_due: *periodic_due_template
+            # A clock tick grants one opening attempt even if the run continues to monitor windows.
+            periodic_due: "{{ periodic_due and repeat.first }}"
             co2_override_demand: *co2_override_demand_template
             ventilation_demand: *ventilation_demand_template
             opening_windows: *opening_windows_template

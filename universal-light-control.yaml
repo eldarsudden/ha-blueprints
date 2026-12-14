@@ -34,7 +34,8 @@ blueprint:
         target:
           name: "Lights, areas, or devices"
           description: >-
-            Select light entities, devices, or areas.
+            Select light entities, devices, or areas. Lights excluded in the target picker
+            are left out of the action and toggle synchronization.
           selector:
             target:
               entity:
@@ -174,8 +175,11 @@ actions:
       before_toggle: !input before_toggle
       after_toggle: !input after_toggle
 
-  # Разворачиваем target (entities / devices / areas) в плоский список entity_id.
+  # Apply target picker exclusions after expanding areas and devices into entity IDs.
   - variables:
+      excluded_entities: >-
+        {% set ids = (selected_target.exclude | default({})).entity_id | default([]) %}
+        {{ [ids] if ids is string else ids }}
       resolved_entities: >
         {% set ns = namespace(items=[]) %}
         {% if selected_target.entity_id is defined %}
@@ -203,7 +207,7 @@ actions:
             {% endfor %}
           {% endif %}
         {% endif %}
-        {{ ns.items | unique | list }}
+        {{ ns.items | reject('in', excluded_entities) | unique | list }}
 
   # Оставляем только "базовые" light.* (без уже готовых *_nightlight —
   # их подставим сами, по одному на лампу, если они активны).
@@ -226,10 +230,11 @@ actions:
   - variables:
       control_entities: >
         {% set ns = namespace(items=[]) %}
-        {% for e in lights %}
-          {% set nl = e ~ '_nightlight' %}
-          {% set ns.items = ns.items +
-             [nl if (selected_use_nightlight and states(nl) == 'on') else e] %}
+        {% for entity_id in lights %}
+          {% set nightlight = entity_id ~ '_nightlight' %}
+          {% set use_nightlight = selected_use_nightlight
+              and nightlight not in excluded_entities and states(nightlight) == 'on' %}
+          {% set ns.items = ns.items + [nightlight if use_nightlight else entity_id] %}
         {% endfor %}
         {{ ns.items }}
 

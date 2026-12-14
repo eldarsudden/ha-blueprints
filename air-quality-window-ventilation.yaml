@@ -1,14 +1,14 @@
 blueprint:
   name: "Air Quality Window Ventilation"
   description: >-
-    Open closed windows when any CO₂ or TVOC sensor exceeds its opening threshold and the room
-    is warm enough. Close windows opened by this automation once all configured air quality
-    readings fall to their closing thresholds. Windows opened manually stay open when air
-    quality improves.
+    Open windows from their resting position when any CO₂ or TVOC sensor exceeds its opening
+    threshold and the room is warm enough. Close windows opened by this automation once all
+    configured air quality readings fall to their closing thresholds. Windows opened manually
+    stay open when air quality improves.
 
     Optionally allow high CO₂ to open windows below the usual indoor opening threshold.
     A valid indoor temperature is required so low-temperature closing can still work.
-    Below the opening threshold, a closed window must finish its configured pause before
+    Below the opening threshold, a window at rest must finish its configured pause before
     the next cycle. TVOC-only, warm-weather and periodic demand still require a warm room.
 
     Optional warm-weather ventilation opens windows even when air quality is normal and keeps
@@ -19,7 +19,7 @@ blueprint:
     readings also restore normal air quality control.
 
     Optional periodic ventilation opens the windows on a fixed schedule in Home Assistant's
-    local time. At each scheduled time, all selected windows must be closed and the indoor
+    local time. At each scheduled time, all selected windows must be at rest and the indoor
     opening threshold and opening limit still apply. Home Assistant skips missed times and
     resumes the same schedule after a restart. At the end of the cycle it closes the windows
     it opened, unless high CO₂ or TVOC or warm weather calls for continued ventilation. Low
@@ -37,6 +37,11 @@ blueprint:
     quality sensors. Warm-weather opening can run without air quality readings. The
     low-temperature timer uses only indoor temperature sensors and restarts when valid
     readings return after an interruption.
+
+    Set an opening position for covers that support percentage commands. Leave it at 0 to use
+    the separate motor opening limit controls. Set a closing position above 0 to leave windows
+    partly open when ventilation ends, including when the room gets cold. Windows at or below
+    that position can open again on the next ventilation cycle.
 
     After a Home Assistant restart or an automation reload, open windows are treated as
     manually opened and any active periodic cycle ends. The low-temperature delay starts
@@ -83,10 +88,39 @@ blueprint:
               reorder: false
 
     opening_section:
-      name: "Ventilation opening limit"
+      name: "Window positions and motor limit"
       icon: mdi:window-shutter-open
       collapsed: false
       input:
+        opening_position:
+          name: "Opening position"
+          description: >-
+            Set a fixed cover position for ventilation. Use a value above the closing position.
+            When enabled, the automation opens only covers that support position commands and
+            bypasses the separate motor opening limit and its outdoor temperature adjustment.
+            Set to 0 to use the motor opening limit controls.
+          default: 0
+          selector:
+            number:
+              min: 0
+              max: 100
+              step: 1
+              unit_of_measurement: "%"
+              mode: slider
+        closing_position:
+          name: "Closing position"
+          description: >-
+            Leave the window partly open after ventilation, including low-temperature closing.
+            A cover must support position commands and report its current position. Set to 0
+            for full closure. If the cover lacks position feedback, the automation closes fully.
+          default: 0
+          selector:
+            number:
+              min: 0
+              max: 99
+              step: 1
+              unit_of_measurement: "%"
+              mode: slider
         sensor_opening_entity:
           name: "Opening limit entity"
           description: >-
@@ -410,7 +444,7 @@ blueprint:
           name: "Pause between cold CO₂ ventilation cycles"
           description: >-
             Below the indoor opening threshold, wait this many minutes from the time each
-            window last became closed. Once the room reaches the opening threshold, the pause
+            window last came to rest. Once the room reaches the opening threshold, the pause
             no longer applies. Home Assistant may restart the pause after a restart.
           default: 30
           selector:
@@ -480,6 +514,8 @@ variables:
   cold_close_delay: !input temperature_close_delay
   allow_cold_co2_ventilation: !input allow_cold_co2_ventilation
   cold_ventilation_pause: !input cold_ventilation_pause
+  opening_position: !input opening_position
+  closing_position: !input closing_position
   sensor_opening_entity: !input sensor_opening_entity
   sensor_opening_percentage: !input sensor_opening_percentage
   outdoor_temperature_entities: !input outdoor_temperature_sensors
@@ -606,16 +642,48 @@ variables:
     {{ allow_cold_co2_ventilation and readings.co2_high }}
   ventilation_demand: &ventilation_demand_template >-
     {{ warm_weather_active or (readings.air_valid and readings.high) or co2_override_demand }}
+  positionable_windows: &positionable_windows_template >-
+    {% set ns = namespace(items=[]) %}
+    {% if opening_position | int > 0 or closing_position | int > 0 %}
+      {% for window in windows %}
+        {# 4 is CoverEntityFeature.SET_POSITION. #}
+        {% if state_attr(window, 'supported_features') | int(0) | bitwise_and(4) %}
+          {% set ns.items = ns.items + [window] %}
+        {% endif %}
+      {% endfor %}
+    {% endif %}
+    {{ ns.items }}
+  resting_windows: &resting_windows_template >-
+    {% set ns = namespace(items=windows | select('is_state', 'closed') | list) %}
+    {% if closing_position | int > 0 %}
+      {% for window in positionable_windows | select('is_state', 'open') %}
+        {% set position = state_attr(window, 'current_position') | float(none) %}
+        {% if position is not none and position <= closing_position | int %}
+          {% set ns.items = ns.items + [window] %}
+        {% endif %}
+      {% endfor %}
+    {% endif %}
+    {{ ns.items }}
+  open_windows: &open_windows_template >-
+    {{ (windows | select('is_state', 'open') | list
+        + windows | select('is_state', 'opening') | list) | reject('in', resting_windows) | list }}
   opening_windows: &opening_windows_template >-
-    {% set closed = windows | select('is_state', 'closed') | list -%}
-    {% if readings.temperature_valid and (not readings.outdoor_enabled
+    {% set candidates = resting_windows -%}
+    {% if opening_position | int > 0 -%}
+      {% set candidates = (candidates | select('in', positionable_windows) | list)
+         if opening_position | int > closing_position | int else [] -%}
+    {% endif -%}
+    {% if readings.temperature_valid and (opening_position | int > 0 or not readings.outdoor_enabled
           or (sensor_opening_entity | length > 0 and outdoor_thresholds_valid)) -%}
       {%- if readings.temperature >= reopening_temperature | float -%}
-        {{ closed if ventilation_demand or (periodic_due and closed | count == windows | count) else [] }}
+        {{ candidates if ventilation_demand or
+           (periodic_due and candidates | count == windows | count) else [] }}
       {%- elif co2_override_demand -%}
         {%- set ns = namespace(windows=[]) -%}
-        {%- for window in closed -%}
-          {%- if as_timestamp(now()) - as_timestamp(states[window].last_changed)
+        {%- for window in candidates -%}
+          {%- set since = states[window].last_changed if is_state(window, 'closed')
+                          else states[window].last_updated -%}
+          {%- if as_timestamp(now()) - as_timestamp(since)
                 >= cold_ventilation_pause | float * 60 -%}
             {%- set ns.windows = ns.windows + [window] -%}
           {%- endif -%}
@@ -643,9 +711,7 @@ conditions:
   - condition: template
     alias: "Check for open windows or conditions that allow opening"
     value_template: >-
-      {{ windows | select('is_state', 'open') | list | count > 0
-         or windows | select('is_state', 'opening') | list | count > 0
-         or opening_windows | count > 0 }}
+      {{ open_windows | count > 0 or opening_windows | count > 0 }}
 
 actions:
   - variables:
@@ -664,13 +730,18 @@ actions:
         - variables:
             temperature_entities: *temperature_entities_template
             observed_entities: "{{ (co2_entities + tvoc_entities + temperature_entities + outdoor_temperature_entities + windows) | unique | list }}"
-            observed_states: "{{ observed_entities | map('states') | list }}"
+            positionable_windows: *positionable_windows_template
+            observed_states: >-
+              {{ observed_entities | map('states') | list
+                 + (positionable_windows | map('state_attr', 'current_position') | list) }}
             readings: *readings_template
             warm_weather_active: *warm_weather_active_template
             # A clock tick grants one opening attempt even if the run continues to monitor windows.
             periodic_due: "{{ periodic_due and repeat.first }}"
             co2_override_demand: *co2_override_demand_template
             ventilation_demand: *ventilation_demand_template
+            resting_windows: *resting_windows_template
+            open_windows: *open_windows_template
             opening_windows: *opening_windows_template
             nominal_outdoor_band: >-
               {% if not readings.outdoor_enabled %}0
@@ -706,15 +777,12 @@ actions:
             effective_opening_limit: >-
               {{ [1, (sensor_opening_percentage | float * [1, 0.75, 0.5, 0.25][outdoor_band | int]) | round(0) | int] | max
                  if readings.outdoor_enabled else sensor_opening_percentage | float }}
-            open_windows: >-
-              {{ windows | select('is_state', 'open') | list
-                 + windows | select('is_state', 'opening') | list }}
             # Keep ownership through unavailable states. At expiry, ongoing demand takes
             # over and the window returns to the regular closing rules.
             periodic_deadlines: >-
               {% set ns = namespace(items=[]) %}
               {% for window, deadline in periodic_deadlines.items() %}
-                {% if states(window) not in ['closed', 'closing']
+                {% if window not in resting_windows and not is_state(window, 'closing')
                       and not (window in open_windows and as_timestamp(now()) >= deadline
                                and ventilation_demand) %}
                   {% set ns.items = ns.items + [(window, deadline)] %}
@@ -758,7 +826,8 @@ actions:
         - if:
             - condition: template
               value_template: >-
-                {{ readings.outdoor_enabled and sensor_opening_entity | length > 0
+                {{ opening_position | int == 0 and readings.outdoor_enabled
+                   and sensor_opening_entity | length > 0
                    and outdoor_thresholds_valid and automatic_windows | count > 0
                    and close_windows | count == 0
                    and effective_opening_limit != last_applied_opening_limit }}
@@ -797,6 +866,11 @@ actions:
                 - repeat:
                     for_each: "{{ close_windows }}"
                     sequence:
+                      - variables:
+                          resting_windows: *resting_windows_template
+                      - condition: template
+                        alias: "Confirm the window still needs to close"
+                        value_template: "{{ repeat.item not in resting_windows }}"
                       - action: logbook.log
                         continue_on_error: true
                         data:
@@ -813,16 +887,22 @@ actions:
                             {% else %}
                               все выбранные показатели CO₂/TVOC снизились до порогов закрытия.
                             {% endif %}
-                      - action: cover.close_cover
+                      - variables:
+                          partial_close: >-
+                            {% set position = state_attr(repeat.item, 'current_position') | float(none) %}
+                            {{ closing_position | int > 0 and repeat.item in positionable_windows
+                               and position is not none and position > closing_position | int }}
+                      - action: "{{ 'cover.set_cover_position' if partial_close else 'cover.close_cover' }}"
                         continue_on_error: true
                         target:
                           entity_id: "{{ repeat.item }}"
+                        data: "{{ dict(position=closing_position | int) if partial_close else {} }}"
                       - delay:
                           seconds: 1
                 - if:
                     - condition: template
                       value_template: >-
-                        {{ close_windows | count == open_windows | count
+                        {{ closing_position | int == 0 and close_windows | count == open_windows | count
                            and periodic_deadlines | count == 0 }}
                   then:
                     - stop: "Проветривание завершено"
@@ -835,7 +915,7 @@ actions:
                 - choose:
                     - conditions:
                         - condition: template
-                          value_template: "{{ sensor_opening_entity | length > 0 }}"
+                          value_template: "{{ opening_position | int == 0 and sensor_opening_entity | length > 0 }}"
                       sequence:
                         - action: number.set_value
                           target:
@@ -849,9 +929,11 @@ actions:
                 - repeat:
                     for_each: "{{ opening_windows }}"
                     sequence:
+                      - variables:
+                          resting_windows: *resting_windows_template
                       - condition: template
-                        alias: "Confirm the window is still closed"
-                        value_template: "{{ is_state(repeat.item, 'closed') }}"
+                        alias: "Confirm the window is still at rest"
+                        value_template: "{{ repeat.item in resting_windows }}"
                       - action: logbook.log
                         continue_on_error: true
                         data:
@@ -879,24 +961,39 @@ actions:
                             {{ dict(periodic_deadlines.items() | list
                                     + [(repeat.item, as_timestamp(now()) + periodic_duration_minutes | float * 60)])
                                if not ventilation_demand else periodic_deadlines }}
-                      - action: cover.open_cover
+                      - action: "{{ 'cover.set_cover_position' if opening_position | int > 0 else 'cover.open_cover' }}"
                         continue_on_error: true
                         target:
                           entity_id: "{{ repeat.item }}"
+                        data: "{{ dict(position=opening_position | int) if opening_position | int > 0 else {} }}"
                       - delay:
                           seconds: 1
+                      - if:
+                          - condition: template
+                            value_template: "{{ opening_position | int > 0 or closing_position | int > 0 }}"
+                        then:
+                          # Some covers report open throughout movement and update only the position.
+                          - wait_template: >-
+                              {{ is_state(repeat.item, 'opening') or (is_state(repeat.item, 'open')
+                                 and (closing_position | int == 0 or repeat.item not in positionable_windows
+                                      or state_attr(repeat.item, 'current_position') | float(101) > closing_position | int)) }}
+                            timeout:
+                              seconds: 10
+                            continue_on_timeout: true
 
+        - variables:
+            resting_windows: *resting_windows_template
+            open_windows: *open_windows_template
         - if:
             - condition: template
               value_template: >-
-                {{ windows | select('is_state', 'open') | list | count == 0
-                   and windows | select('is_state', 'opening') | list | count == 0
-                   and periodic_deadlines | count == 0 }}
+                {{ open_windows | count == 0 and periodic_deadlines | count == 0 }}
           then:
             - stop: "Открытых окон нет"
 
         - wait_template: >-
-            {{ observed_entities | map('states') | list != observed_states }}
+            {{ (observed_entities | map('states') | list
+                + (positionable_windows | map('state_attr', 'current_position') | list)) != observed_states }}
           timeout:
             seconds: >-
               {% set ns = namespace(delays=[60]) %}

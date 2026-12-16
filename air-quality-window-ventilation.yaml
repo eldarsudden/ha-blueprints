@@ -88,7 +88,7 @@ blueprint:
               reorder: false
 
     opening_section:
-      name: "Window positions and motor limit"
+      name: "Cover position"
       icon: mdi:window-shutter-open
       collapsed: false
       input:
@@ -96,9 +96,8 @@ blueprint:
           name: "Ventilation opening limit"
           description: >-
             Set the cover position used for ventilation. Use a value above the closing position.
-            The automation uses this value with covers that support position commands and
-            bypasses the separate motor opening limit and its outdoor temperature adjustment.
-            Set to 0 to use the separate motor opening limit controls.
+            This applies to covers that support position commands. Set to 0 to use the motor
+            opening limit settings instead.
           default: 0
           selector:
             number:
@@ -121,14 +120,17 @@ blueprint:
               step: 1
               unit_of_measurement: "%"
               mode: slider
+    motor_opening_limit_section:
+      name: "Motor opening limit"
+      icon: mdi:window-shutter
+      collapsed: true
+      input:
         sensor_opening_entity:
           name: "Motor opening limit entity"
           description: >-
-            Select the number entity that sets the motor's opening limit when the cover does not
-            support position commands. The automation sets the limit before opening and uses
-            cover actions to open and close. Position-capable covers use the ventilation opening
-            limit above and need no separate device selection. Leave this empty to use the motor's
-            current limit.
+            For covers that do not support position commands, select the number entity that sets
+            the motor's opening limit. The automation sets the limit before opening and uses
+            cover actions to open and close. Leave this empty to use the motor's current limit.
           default: ""
           selector:
             entity:
@@ -138,7 +140,7 @@ blueprint:
               multiple: false
               reorder: false
         sensor_opening_percentage:
-          name: "Base opening limit"
+          name: "Motor base opening limit"
           description: >-
             This value sets the base for the outdoor temperature adjustment. A 15% base gives
             15%, 11%, 8%, and 4% of motor travel. The blueprint uses this value as a fixed

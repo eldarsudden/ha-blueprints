@@ -93,12 +93,12 @@ blueprint:
       collapsed: false
       input:
         opening_position:
-          name: "Opening position"
+          name: "Ventilation opening limit"
           description: >-
-            Set a fixed cover position for ventilation. Use a value above the closing position.
-            When enabled, the automation opens only covers that support position commands and
+            Set the cover position used for ventilation. Use a value above the closing position.
+            The automation uses this value with covers that support position commands and
             bypasses the separate motor opening limit and its outdoor temperature adjustment.
-            Set to 0 to use the motor opening limit controls.
+            Set to 0 to use the separate motor opening limit controls.
           default: 0
           selector:
             number:
@@ -122,11 +122,13 @@ blueprint:
               unit_of_measurement: "%"
               mode: slider
         sensor_opening_entity:
-          name: "Opening limit entity"
+          name: "Motor opening limit entity"
           description: >-
-            Select the number entity that sets the opening limit for the window or group. The
-            automation sets the limit before opening and uses cover actions to open and close.
-            Leave this empty to use the motor's current limit.
+            Select the number entity that sets the motor's opening limit when the cover does not
+            support position commands. The automation sets the limit before opening and uses
+            cover actions to open and close. Position-capable covers use the ventilation opening
+            limit above and need no separate device selection. Leave this empty to use the motor's
+            current limit.
           default: ""
           selector:
             entity:

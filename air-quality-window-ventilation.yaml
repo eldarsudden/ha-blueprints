@@ -88,7 +88,7 @@ blueprint:
               reorder: false
 
     opening_section:
-      name: "Cover position"
+      name: "Covers with position control"
       icon: mdi:window-shutter-open
       collapsed: false
       input:

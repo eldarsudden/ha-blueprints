@@ -4,7 +4,8 @@ blueprint:
     Turn off climate devices when a door or window opens and restore them when it closes.
 
     Snapshot mode saves each available device's state before shutoff and keeps that snapshot
-    until restoration succeeds. Fixed state mode runs your selected actions at closing. Device
+    until restoration succeeds. Matching settings skip the restore command. Two off states
+    match regardless of inactive settings. Fixed state mode runs your selected actions at closing. Device
     failures are handled independently. When the sensor stays closed, the automation retries
     any remaining snapshots once per minute.
 
@@ -12,10 +13,12 @@ blueprint:
     device that is unavailable when the window opens has no snapshot to restore.
 
     You can set a sensor state delay to filter brief changes and add actions after shutoff or
-    restoration. Requires Home Assistant 2024.4 or newer for the this variable. Use a binary
+    restoration. Use a binary
     sensor whose on state means open, as with the window, door, and opening device classes.
   domain: automation
   source_url: https://github.com/eldarsudden/ha-blueprints/blob/master/open-window-detector.yaml
+  homeassistant:
+    min_version: "2025.4.0"
   input:
     trigger_sensor:
       name: "Opening sensor"
@@ -137,7 +140,8 @@ condition:
               {% set ns = namespace(pending=false) %}
               {% for scene in states.scene %}
                 {% if scene.entity_id == 'scene.' ~ scene_object_id
-                   or scene.entity_id.startswith('scene.' ~ scene_object_id ~ '_climate_') %}
+                   or scene.entity_id.startswith('scene.' ~ scene_object_id ~ '_climate_')
+                   or scene.entity_id.startswith('scene.' ~ scene_object_id ~ '_v2_') %}
                   {% set ns.pending = true %}
                 {% endif %}
               {% endfor %}
@@ -156,8 +160,25 @@ action:
           - repeat:
               for_each: "{{ climate_entities }}"
               sequence:
-                - variables:
-                    device_scene_id: "{{ scene_object_id ~ '_' ~ (repeat.item | replace('.', '_')) }}"
+                - variables: &snapshot_variables
+                    # Keep the saved settings identifiable across separate automation runs.
+                    legacy_scene: "scene.{{ scene_object_id }}_{{ repeat.item | replace('.', '_') }}"
+                    scene_prefix: "{{ scene_object_id }}_v2_{{ (repeat.item | sha256)[:16] }}_"
+                    settings: >-
+                      {% set device = states[repeat.item] %}
+                      {% set keys = ['temperature', 'target_temp_low', 'target_temp_high',
+                                     'humidity', 'fan_mode', 'preset_mode', 'swing_mode',
+                                     'swing_horizontal_mode', 'aux_heat'] %}
+                      {{ dict(device.attributes.items() | selectattr('0', 'in', keys) | list,
+                              state=device.state) if device is not none else {} }}
+                    matching_scene: >-
+                      {% set signature = 'off' if settings.get('state') == 'off'
+                         else settings | to_json(sort_keys=true) | sha256 %}
+                      {{ 'scene.' ~ scene_prefix ~ signature }}
+                    saved_scene: >-
+                      {{ states.scene | map(attribute='entity_id')
+                         | select('match', '^scene[.]' ~ scene_prefix) | first
+                         | default(legacy_scene if states[legacy_scene] is not none else '') }}
                 - if:
                     - condition: template
                       value_template: >-
@@ -172,16 +193,18 @@ action:
                             - condition: template
                               value_template: >-
                                 {{ restore_mode == 'snapshot' and
-                                   states.scene | selectattr('entity_id', 'eq', 'scene.' ~ device_scene_id) | list | count == 0 and
+                                   not saved_scene and
                                    states.scene | selectattr('entity_id', 'eq', 'scene.' ~ scene_object_id) | list | count == 0 }}
                           then:
                             - service: scene.create
                               data:
-                                scene_id: "{{ device_scene_id }}"
-                                snapshot_entities: "{{ [repeat.item] }}"
-                        - service: climate.turn_off
-                          target:
-                            entity_id: "{{ repeat.item }}"
+                                scene_id: "{{ matching_scene[6:] }}"
+                                entities: "{{ {repeat.item: settings} }}"
+                        - if: "{{ not is_state(repeat.item, 'off') }}"
+                          then:
+                            - service: climate.turn_off
+                              target:
+                                entity_id: "{{ repeat.item }}"
           - choose: []
             default: !input actions_after_off
 
@@ -204,25 +227,26 @@ action:
                   - repeat:
                       for_each: "{{ climate_entities }}"
                       sequence:
-                        - variables:
-                            device_scene_id: "{{ scene_object_id ~ '_' ~ (repeat.item | replace('.', '_')) }}"
+                        - variables: *snapshot_variables
                         - if:
                             - condition: template
                               value_template: >-
                                 {{ states(repeat.item) not in ['unknown', 'unavailable'] and
-                                   states.scene | selectattr('entity_id', 'eq', 'scene.' ~ device_scene_id) | list | count > 0 }}
+                                   saved_scene | length > 0 }}
                           then:
                             # Ошибка прерывает только этот блок: scene.delete
                             # не выполняется, а цикл переходит к следующему устройству.
                             - choose: []
                               continue_on_error: true
                               default:
-                                - service: scene.turn_on
-                                  target:
-                                    entity_id: "scene.{{ device_scene_id }}"
+                                - if: "{{ saved_scene != matching_scene }}"
+                                  then:
+                                    - service: scene.turn_on
+                                      target:
+                                        entity_id: "{{ saved_scene }}"
                                 - service: scene.delete
                                   target:
-                                    entity_id: "scene.{{ device_scene_id }}"
+                                    entity_id: "{{ saved_scene }}"
                   # Совместимость с общим снимком, созданным старой версией.
                   # Его нельзя разделить: повторяем целиком и сохраняем при ошибке.
                   - if:

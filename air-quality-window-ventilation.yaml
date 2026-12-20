@@ -45,9 +45,10 @@ blueprint:
     partly open when ventilation ends, including when the room gets cold. Windows at or below
     that position can open again on the next ventilation cycle.
 
-    After a Home Assistant restart or an automation reload, open windows are treated as
-    manually opened and any active periodic cycle ends. The low-temperature delay starts
-    over. A timer helper is unnecessary.
+    By default, open windows are treated as manually opened after a restart. Enable periodic
+    recovery to adopt open windows at startup until the current scheduled period ends.
+    Reloading automations clears the active cycle. The low-temperature delay starts over
+    after a restart or reload.
     The automation checks readings when sensors change and once per minute. A run appears in
     Activity when a window is open or when the conditions for opening are met. The reason for
     each command appears in the activity for the affected window. Commands are spaced one
@@ -339,6 +340,17 @@ blueprint:
               unit_of_measurement: "min"
               mode: box
 
+        resume_periodic_on_start:
+          name: "Resume open windows after a restart"
+          description: >-
+            At Home Assistant startup, treat selected windows already open or opening during
+            a scheduled period as part of that cycle, even if opened manually. Use the end
+            of the most recent scheduled period. Outside a period, open windows stay under
+            manual control and indoor cold protection still applies.
+          default: false
+          selector:
+            boolean: {}
+
     temperature_section:
       name: "Indoor temperature"
       icon: mdi:home-thermometer
@@ -445,6 +457,7 @@ triggers:
     to: null
   - trigger: homeassistant
     event: start
+    id: "startup"
   # Проверка также находит датчики температуры, добавленные в Area.
   - trigger: time_pattern
     id: "minute_tick"
@@ -474,6 +487,7 @@ variables:
   keep_open_in_warm_weather: !input keep_open_in_warm_weather
   warm_outdoor_threshold: !input warm_outdoor_threshold
   periodic_ventilation_enabled: !input periodic_ventilation_enabled
+  resume_periodic_on_start: !input resume_periodic_on_start
   periodic_interval_minutes: !input periodic_interval_minutes
   periodic_duration_minutes: !input periodic_duration_minutes
 
@@ -691,8 +705,26 @@ actions:
       forecast_response: {}
       next_forecast_check: 0
       cold_since: {}
-      automatic_windows: []
-      periodic_deadlines: {}
+      # Walk real elapsed minutes so skipped or repeated local hours match the clock trigger.
+      resume_deadline: >-
+        {% set ns = namespace(end=none) -%}
+        {% if trigger is defined and trigger.id | default('') == 'startup'
+              and periodic_ventilation_enabled and resume_periodic_on_start and open_windows -%}
+          {% set minute_start = (as_timestamp(now()) // 60) | int * 60 -%}
+          {% set epoch_day = as_datetime('1970-01-01').toordinal() -%}
+          {% for offset in range(periodic_duration_minutes | int) -%}
+            {% set stamp = minute_start - offset * 60 -%}
+            {% set slot = as_local(as_datetime(stamp)) -%}
+            {% set minute = (slot.toordinal() - epoch_day) * 1440 + slot.hour * 60 + slot.minute -%}
+            {% if slot.fold == 0 and minute % (periodic_interval_minutes | int) == 0 -%}
+              {% set ns.end = stamp + periodic_duration_minutes | int * 60 -%}
+              {% break -%}
+            {% endif -%}
+          {% endfor -%}
+        {% endif -%}
+        {{- ns.end }}
+      automatic_windows: "{{ open_windows if resume_deadline is number else [] }}"
+      periodic_deadlines: "{{ dict.fromkeys(automatic_windows, resume_deadline) }}"
   - repeat:
       while:
         - condition: template

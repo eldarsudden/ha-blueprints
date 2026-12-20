@@ -164,6 +164,33 @@ class PeriodicVentilation(unittest.TestCase):
         values["periodic_ventilation_enabled"] = False
         self.assertFalse(self.render(template, trigger=dict(id=tick_id, now=slot), **values))
 
+    def test_resume_only_open_windows_inside_period_at_startup(self):
+        env = NativeEnvironment(undefined=StrictUndefined, extensions=["jinja2.ext.loopcontrols"])
+        initial = self.bp["actions"][0]["variables"]
+        day = datetime(2026, 12, 20, 12, tzinfo=timezone.utc).timestamp()
+        env.globals.update(as_timestamp=float, as_local=lambda slot: slot,
+                           as_datetime=lambda v: datetime.fromtimestamp(v, timezone.utc)
+                           if isinstance(v, int) else datetime.fromisoformat(v))
+        for elapsed, trigger, enabled, periodic, opens, expected in (
+            (0, "startup", True, True, ["cover.a"], day + 600),
+            (599, "startup", True, True, ["cover.a"], day + 600),
+            (600, "startup", True, True, ["cover.a"], None),
+            (240, "minute_tick", True, True, ["cover.a"], None),
+            (240, "startup", False, True, ["cover.a"], None),
+            (240, "startup", True, False, ["cover.a"], None),
+            (240, "startup", True, True, [], None),
+        ):
+            with self.subTest(elapsed=elapsed, trigger=trigger, opens=opens, enabled=enabled,
+                              periodic=periodic):
+                values = dict(trigger=dict(id=trigger), periodic_ventilation_enabled=periodic,
+                              resume_periodic_on_start=enabled, open_windows=opens,
+                              periodic_duration_minutes=10, periodic_interval_minutes=120,
+                              now=lambda: day + elapsed)
+                for key in ("resume_deadline", "automatic_windows", "periodic_deadlines"):
+                    values[key] = env.from_string(initial[key]).render(**values)
+                self.assertEqual(values["resume_deadline"], expected)
+                self.assertEqual(values["periodic_deadlines"], {"cover.a": expected} if expected else {})
+
     def test_interval_continues_across_midnight(self):
         template = self.bp["variables"]["periodic_due"]
         self.env.globals.update(as_local=lambda value: value, as_datetime=datetime.fromisoformat)

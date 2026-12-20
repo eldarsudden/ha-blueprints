@@ -151,18 +151,20 @@ class PeriodicVentilation(unittest.TestCase):
     def test_only_clock_ticks_start_a_scheduled_cycle(self):
         template = self.bp["variables"]["periodic_due"]
         values = dict(periodic_ventilation_enabled=True, periodic_interval_minutes=120)
-        self.env.globals.update(as_local=lambda value: value, as_datetime=datetime.fromisoformat)
-        tick_id = next(trigger["id"] for trigger in self.bp["triggers"]
-                       if trigger["trigger"] == "time_pattern")
-        slot = datetime(2026, 12, 9, 14)
-        self.assertFalse(self.render(template, **values))
-        self.assertFalse(self.render(template, trigger=dict(platform=None), **values))
-        self.assertFalse(self.render(template, trigger=dict(id="startup", now=slot), **values))
-        self.assertFalse(self.render(template, trigger=dict(id=tick_id, now=slot.replace(minute=1)), **values))
-        self.assertTrue(self.render(template, trigger=dict(id=tick_id, now=slot), **values))
-        self.assertFalse(self.render(template, trigger=dict(id=tick_id, now=slot.replace(fold=1)), **values))
-        values["periodic_ventilation_enabled"] = False
-        self.assertFalse(self.render(template, trigger=dict(id=tick_id, now=slot), **values))
+        slot = datetime(2026, 12, 9, 14, tzinfo=timezone.utc)
+        self.env.globals.update(as_local=lambda value: value, as_timestamp=datetime.timestamp,
+                                as_datetime=lambda v: slot if isinstance(v, (int, float))
+                                else datetime.fromisoformat(v))
+        source = self.bp["variables"]["schedule_time"]
+        for trigger in ({}, {"id": "startup"}, {"id": "minute_tick", "now": slot}):
+            stamp = self.render(source, trigger=trigger)
+            self.assertEqual(self.render(template, schedule_time=stamp, **values),
+                             trigger.get("id") == "minute_tick")
+        stamp = slot.timestamp()
+        slot = slot.replace(minute=1)
+        self.assertFalse(self.render(template, schedule_time=stamp, **values))
+        slot = slot.replace(minute=0, fold=1)
+        self.assertFalse(self.render(template, schedule_time=stamp, **values))
 
     def test_resume_only_open_windows_inside_period_at_startup(self):
         env = NativeEnvironment(undefined=StrictUndefined, extensions=["jinja2.ext.loopcontrols"])
@@ -193,23 +195,37 @@ class PeriodicVentilation(unittest.TestCase):
 
     def test_interval_continues_across_midnight(self):
         template = self.bp["variables"]["periodic_due"]
-        self.env.globals.update(as_local=lambda value: value, as_datetime=datetime.fromisoformat)
+        self.env.globals.update(as_local=lambda value: value, as_datetime=lambda v: datetime.fromtimestamp(v, timezone.utc)
+                                if isinstance(v, (int, float)) else datetime.fromisoformat(v))
         for date, expected in (("1970-01-01T23:20", True), ("1970-01-02T00:00", False),
                                ("1970-01-02T00:10", True)):
             self.assertEqual(self.render(
-                template, trigger=dict(id="minute_tick", now=datetime.fromisoformat(date)),
+                template, schedule_time=datetime.fromisoformat(date).replace(tzinfo=timezone.utc).timestamp(),
                 periodic_ventilation_enabled=True, periodic_interval_minutes=50,
             ), expected)
 
     def test_scheduled_run_only_opens_once_and_requires_all_windows_closed(self):
-        self.assertTrue(self.render(self.loop["periodic_due"], periodic_due=True, repeat=dict(first=True)))
-        self.assertFalse(self.render(self.loop["periodic_due"], periodic_due=True, repeat=dict(first=False)))
+        self.assertTrue(self.render(self.loop["periodic_due"], scheduled_minute=True, schedule_minute=11, last_schedule_minute=10))
+        self.assertFalse(self.render(self.loop["periodic_due"], scheduled_minute=True, schedule_minute=11, last_schedule_minute=11))
         self.windows["cover.first"].state = "open"
         self.assertEqual(self.render(
             self.loop["opening_windows"], windows=list(self.windows), periodic_due=True,
             ventilation_demand=False, co2_override_demand=False, reopening_temperature=22,
             readings=dict(temperature_valid=True, temperature=23),
         ), [])
+
+    def test_schedule_only_increases_reported_positions(self):
+        first, second = self.windows
+        self.windows[first].state = self.windows[second].state = "open"
+        for current, expected in [(10, [first]), (35, []), (70, []), (None, [])]:
+            with self.subTest(current=current):
+                self.env.globals["state_attr"] = lambda entity, attr: current if entity == first else 80
+                self.assertEqual(self.render(
+                    self.loop["opening_windows"], windows=list(self.windows), periodic_due=True,
+                    ventilation_demand=False, reopening_temperature=22, opening_position=35,
+                    closing_position=0, positionable_windows=list(self.windows),
+                    readings=dict(temperature_valid=True, temperature=23),
+                ), expected)
 
     def test_periodic_mode_can_run_without_air_quality_sensors(self):
         condition = self.bp["conditions"][0]["value_template"]
@@ -309,7 +325,7 @@ class PeriodicVentilation(unittest.TestCase):
 
     def test_wait_wakes_at_the_next_deadline(self):
         wait = next(action for action in self.sequence if "wait_template" in action)
-        self.assertEqual(self.render(wait["timeout"]["seconds"],
+        self.assertEqual(self.render(wait["timeout"]["seconds"], periodic_ventilation_enabled=False,
                                      periodic_deadlines={"cover.first": 7217},
                                      cold_since={}, cold_close_delay=0), 17)
 
@@ -346,11 +362,30 @@ class PeriodicVentilation(unittest.TestCase):
         variables["opening_position"] = 10
         self.assertEqual(self.render(self.loop["opening_windows"], **variables), [])
 
+    def test_widened_window_finish_position(self):
+        close, opening = next(action["choose"] for action in self.sequence if "choose" in action)
+        window = "cover.first"
+        self.windows[window].state = "open"
+        self.env.globals["state_attr"] = lambda entity, attr: 15
+        steps = opening["sequence"][0]["repeat"]["sequence"]
+        capture = next(step["variables"]["original_positions"] for step in steps
+                       if "original_positions" in step.get("variables", {}))
+        steps = close["sequence"][0]["repeat"]["sequence"]
+        finish = next(step["variables"] for step in steps if "target_position" in step.get("variables", {}))
+        for mode, cold, expected in [("restore", False, 15), ("close", False, 0),
+                                     ("restore", True, 5), ("configured", False, 5)]:
+            values = dict(repeat=dict(item=window), periodic_due=True, opening_position=40,
+                          closing_position=5, automatic_windows=[], original_positions={},
+                          widened_window_finish=mode, cold_close_windows=[window] if cold else [])
+            values["original_positions"] = self.render(capture, **values)
+            values["finish_widened"] = self.render(finish["finish_widened"], **values)
+            self.assertEqual(self.render(finish["target_position"], **values), expected)
+
     def test_percentage_commands_and_legacy_fallback(self):
         close, open_ = next(action["choose"] for action in self.sequence if "choose" in action)
         close_steps = close["sequence"][0]["repeat"]["sequence"]
         open_steps = open_["sequence"][0]["repeat"]["sequence"]
-        close_service = next(step for step in close_steps if step.get("target"))
+        close_service = next(step["default"][0] for step in close_steps if "default" in step)
         open_service = next(step for step in open_steps if step.get("target"))
         partial = next(step["variables"]["partial_close"] for step in close_steps
                        if "partial_close" in step.get("variables", {}))
@@ -360,13 +395,13 @@ class PeriodicVentilation(unittest.TestCase):
             with self.subTest(position=position, supported=supported):
                 self.env.globals["state_attr"] = lambda entity, attr: position
                 enabled = self.render(
-                    partial, repeat=dict(item=window), closing_position=10,
+                    partial, repeat=dict(item=window), target_position=10, finish_widened=False,
                     positionable_windows=[window] if supported else [],
                 )
                 self.assertEqual(enabled, expected)
                 expected_action = "cover.set_cover_position" if expected else "cover.close_cover"
                 expected_data = {"position": 10} if expected else {}
-                values = dict(partial_close=enabled, closing_position=10)
+                values = dict(partial_close=enabled, target_position=10)
                 self.assertEqual(self.env.from_string(close_service["action"]).render(**values), expected_action)
                 self.assertEqual(self.render(close_service["data"], **values), expected_data)
 

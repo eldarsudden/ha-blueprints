@@ -19,7 +19,11 @@ blueprint:
     readings also restore normal air quality control.
 
     Optional periodic ventilation opens the windows on a fixed schedule in Home Assistant's
-    local time. At each scheduled time, all selected windows must be at rest and the indoor
+    local time. With a percentage target, each eligible window at rest or reporting an open
+    position below the target can join the cycle. Windows at or above the target are left
+    in place. For a manually opened window widened by the schedule, choose whether to restore
+    its original position, close it fully, or use the configured closing position.
+    With the standard open command, all selected windows must be at rest. The indoor
     opening threshold still applies. Home Assistant skips missed times and
     resumes the same schedule after a restart. At the end of the cycle it closes the windows
     it opened, unless high CO₂ or TVOC or warm weather calls for continued ventilation. Low
@@ -340,6 +344,24 @@ blueprint:
               unit_of_measurement: "min"
               mode: box
 
+        widened_window_finish:
+          name: "After opening a window further"
+          description: >-
+            Choose how to finish ventilation for a window already open when the schedule
+            increases its position. Indoor cold protection always uses the normal closing
+            position. After a restart, the original position is unknown and recovered windows
+            use the normal closing position.
+          default: configured
+          selector:
+            select:
+              options:
+                - label: "Use the configured closing position"
+                  value: configured
+                - label: "Restore the original position"
+                  value: restore
+                - label: "Close fully"
+                  value: close
+
         resume_periodic_on_start:
           name: "Resume open windows after a restart"
           description: >-
@@ -487,6 +509,7 @@ variables:
   keep_open_in_warm_weather: !input keep_open_in_warm_weather
   warm_outdoor_threshold: !input warm_outdoor_threshold
   periodic_ventilation_enabled: !input periodic_ventilation_enabled
+  widened_window_finish: !input widened_window_finish
   resume_periodic_on_start: !input resume_periodic_on_start
   periodic_interval_minutes: !input periodic_interval_minutes
   periodic_duration_minutes: !input periodic_duration_minutes
@@ -613,10 +636,12 @@ variables:
     {{ keep_open_in_warm_weather and readings.outdoor_valid
        and readings.outdoor_temperature >= warm_outdoor_threshold | float }}
   # Count local calendar minutes from a fixed date so arbitrary intervals continue across midnight.
-  periodic_due: >-
-    {% if periodic_ventilation_enabled and trigger is defined
-          and trigger.id | default('') == 'minute_tick' %}
-      {% set slot = as_local(trigger.now) %}
+  schedule_time: >-
+    {{ as_timestamp(trigger.now) if trigger is defined
+       and trigger.id | default('') == 'minute_tick' else none }}
+  periodic_due: &scheduled_minute_template >-
+    {% if periodic_ventilation_enabled and schedule_time is number %}
+      {% set slot = as_local(as_datetime(schedule_time)) %}
       {% set day = slot.toordinal() - as_datetime('1970-01-01').toordinal() %}
       {% set minute = day * 1440 + slot.hour * 60 + slot.minute %}
       {{ slot.fold == 0 and minute % (periodic_interval_minutes | int) == 0 }}
@@ -660,8 +685,20 @@ variables:
     {% endif -%}
     {% if readings.temperature_valid -%}
       {%- if readings.temperature >= reopening_temperature | float -%}
+        {%- if periodic_due and opening_position | int > closing_position | default(0) | int
+               and opening_position | int > 0 -%}
+          {%- set ns = namespace(items=candidates) -%}
+          {%- for window in positionable_windows | reject('in', candidates) | select('is_state', 'open') -%}
+            {%- set position = state_attr(window, 'current_position') | float(none) -%}
+            {%- if position is not none and 0 <= position < opening_position | int -%}
+              {%- set ns.items = ns.items + [window] -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {{ ns.items }}
+        {%- else -%}
         {{ candidates if ventilation_demand or
            (periodic_due and candidates | count == windows | count) else [] }}
+        {%- endif -%}
       {%- elif co2_override_demand -%}
         {%- set ns = namespace(windows=[]) -%}
         {%- for window in candidates -%}
@@ -704,6 +741,8 @@ actions:
   - variables:
       forecast_response: {}
       next_forecast_check: 0
+      last_schedule_minute: "{{ (as_timestamp(now()) // 60) | int if schedule_time is not number else -1 }}"
+      original_positions: {}
       cold_since: {}
       # Walk real elapsed minutes so skipped or repeated local hours match the clock trigger.
       resume_deadline: >-
@@ -757,8 +796,12 @@ actions:
               {{ observed_entities | map('states') | list
                  + (positionable_windows | map('state_attr', 'current_position') | list) }}
             warm_weather_active: *warm_weather_active_template
-            # A clock tick grants one opening attempt even if the run continues to monitor windows.
-            periodic_due: "{{ periodic_due and repeat.first }}"
+            # A running monitor owns the windows, so it must also observe later clock ticks.
+            schedule_time: "{{ schedule_time if repeat.first and schedule_time is number else as_timestamp(now()) }}"
+            schedule_minute: "{{ (schedule_time // 60) | int }}"
+            scheduled_minute: *scheduled_minute_template
+            periodic_due: "{{ scheduled_minute and schedule_minute != last_schedule_minute }}"
+            last_schedule_minute: "{{ schedule_minute }}"
             co2_override_demand: *co2_override_demand_template
             ventilation_demand: *ventilation_demand_template
             resting_windows: *resting_windows_template
@@ -778,6 +821,8 @@ actions:
               {{ dict(ns.items) }}
             automatic_windows: >-
               {{ automatic_windows | select('in', open_windows + (periodic_deadlines | list)) | list }}
+            original_positions: >-
+              {{ dict(original_positions.items() | selectattr('0', 'in', automatic_windows)) }}
             cold_since: >-
               {% set ns = namespace(items=[]) %}
               {% if readings.temperature_valid and readings.temperature <= minimum_temperature | float %}
@@ -807,6 +852,8 @@ actions:
                   + (automatic_windows | reject('in', periodic_deadlines) | list
                      if readings.air_valid and readings.recovered and not warm_weather_active else []))
                  | unique | list }}
+
+            finishing_widened: "{{ close_windows | select('in', original_positions) | list | count > 0 }}"
 
         - choose:
             - conditions:
@@ -839,22 +886,36 @@ actions:
                               все выбранные показатели CO₂/TVOC снизились до порогов закрытия.
                             {% endif %}
                       - variables:
+                          finish_widened: >-
+                            {{ repeat.item in original_positions and repeat.item not in cold_close_windows }}
+                          target_position: >-
+                            {{ (original_positions[repeat.item] if widened_window_finish == 'restore' else 0)
+                               if finish_widened else closing_position | int }}
                           partial_close: >-
                             {% set position = state_attr(repeat.item, 'current_position') | float(none) %}
-                            {{ closing_position | int > 0 and repeat.item in positionable_windows
-                               and position is not none and position > closing_position | int }}
-                      - action: "{{ 'cover.set_cover_position' if partial_close else 'cover.close_cover' }}"
+                            {{ target_position > 0 and repeat.item in positionable_windows
+                               and (finish_widened or (position is not none and position > target_position)) }}
+                      - choose: []
                         continue_on_error: true
-                        target:
-                          entity_id: "{{ repeat.item }}"
-                        data: "{{ dict(position=closing_position | int) if partial_close else {} }}"
+                        default:
+                          - action: "{{ 'cover.set_cover_position' if partial_close else 'cover.close_cover' }}"
+                            target:
+                              entity_id: "{{ repeat.item }}"
+                            data: "{{ dict(position=target_position) if partial_close else {} }}"
+                          - if: "{{ repeat.item in original_positions }}"
+                            then:
+                              # The restored window is manual again, even above its resting position.
+                              - variables:
+                                  automatic_windows: "{{ automatic_windows | reject('eq', repeat.item) | list }}"
+                                  periodic_deadlines: "{{ dict(periodic_deadlines.items() | rejectattr('0', 'eq', repeat.item)) }}"
+                                  original_positions: "{{ dict(original_positions.items() | rejectattr('0', 'eq', repeat.item)) }}"
                       - delay:
                           seconds: 1
                 - if:
                     - condition: template
                       value_template: >-
                         {{ closing_position | int == 0 and close_windows | count == open_windows | count
-                           and periodic_deadlines | count == 0 }}
+                           and periodic_deadlines | count == 0 and not finishing_widened }}
                   then:
                     - stop: "Проветривание завершено"
 
@@ -868,9 +929,10 @@ actions:
                     sequence:
                       - variables:
                           resting_windows: *resting_windows_template
+                          eligible_windows: *opening_windows_template
                       - condition: template
-                        alias: "Confirm the window is still at rest"
-                        value_template: "{{ repeat.item in resting_windows }}"
+                        alias: "Confirm the window still needs to open"
+                        value_template: "{{ repeat.item in resting_windows or repeat.item in eligible_windows }}"
                       - action: logbook.log
                         continue_on_error: true
                         data:
@@ -893,11 +955,20 @@ actions:
                               Температура {{ readings.temperature }} °C ≥ {{ reopening_temperature }} °C.
                             {% endif %}
                       - variables:
+                          original_positions: >-
+                            {% set pos = state_attr(repeat.item, 'current_position') | float(none) %}
+                            {% if periodic_due and widened_window_finish != 'configured'
+                                  and repeat.item not in automatic_windows and is_state(repeat.item, 'open')
+                                  and pos is not none and 0 < pos < opening_position | int %}
+                              {{ dict(original_positions.items() | list + [(repeat.item, pos | int)]) }}
+                            {% else %}
+                              {{ original_positions }}
+                            {% endif %}
                           automatic_windows: "{{ (automatic_windows + [repeat.item]) | unique | list }}"
                           periodic_deadlines: >-
                             {{ dict(periodic_deadlines.items() | list
                                     + [(repeat.item, as_timestamp(now()) + periodic_duration_minutes | float * 60)])
-                               if not ventilation_demand else periodic_deadlines }}
+                               if not ventilation_demand or repeat.item in original_positions else periodic_deadlines }}
                       - action: "{{ 'cover.set_cover_position' if opening_position | int > 0 else 'cover.open_cover' }}"
                         continue_on_error: true
                         target:
@@ -933,7 +1004,7 @@ actions:
                 + (positionable_windows | map('state_attr', 'current_position') | list)) != observed_states }}
           timeout:
             seconds: >-
-              {% set ns = namespace(delays=[60]) %}
+              {% set ns = namespace(delays=[60 - now().second if periodic_ventilation_enabled else 60]) %}
               {% for started in cold_since.values() %}
                 {% set remaining = cold_close_delay | float * 60 - (as_timestamp(now()) - started) %}
                 {% if remaining > 0 %}

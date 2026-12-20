@@ -9,123 +9,64 @@ from jinja2.nativetypes import NativeEnvironment
 from test_manual_override_and_modes import load
 
 
-class OpeningLimitCurve(unittest.TestCase):
+class VentilationReadings(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.bp = load("air-quality-window-ventilation.yaml")
-        cls.loop = cls.bp["actions"][1]["repeat"]["sequence"][0]["variables"]
-        cls.keys = ["nominal_outdoor_band", "candidate_outdoor_band", "warming_since", "outdoor_band", "warming_target", "effective_opening_limit"]
-
-    def new_cycle(self, base=15):
-        return dict(sensor_opening_percentage=base, outdoor_band=None, warming_since=None, warming_target=None,
-                    outdoor_warm=15, outdoor_cool=10, outdoor_cold=0, outdoor_hysteresis=1,
-                    outdoor_warmup_seconds=120, outdoor_thresholds_valid=True)
-
-    def step(self, variables, temperature, seconds=0, enabled=True, valid=True):
-        env = NativeEnvironment(undefined=StrictUndefined)
-        env.globals["now"] = lambda: datetime.fromtimestamp(seconds, timezone.utc)
-        env.globals["as_timestamp"] = lambda dt: dt.timestamp()
-        variables["readings"] = SimpleNamespace(outdoor_enabled=enabled, outdoor_valid=valid, outdoor_temperature=temperature)
-        for key in self.keys:
-            variables[key] = env.from_string(self.loop[key]).render(**variables)
-        return variables["effective_opening_limit"]
-
-    def test_default_base_is_fifteen_in_blueprint(self):
-        self.assertEqual(self.bp["blueprint"]["input"]["opening_section"]["input"]["sensor_opening_percentage"]["default"], 15)
-
-    def test_temperature_boundaries_at_base_fifteen(self):
-        for temperature, expected in [(20, 15), (15, 15), (14.9, 11), (10, 11), (9.9, 8), (0, 8), (-0.1, 4), (-30, 4)]:
-            with self.subTest(temperature=temperature):
-                self.assertEqual(self.step(self.new_cycle(), temperature), expected)
-
-    def test_user_base_controls_every_threshold(self):
-        for temperature, expected in [(20, 20), (12, 15), (5, 10), (-5, 5)]:
-            with self.subTest(temperature=temperature):
-                self.assertEqual(self.step(self.new_cycle(20), temperature), expected)
-
-    def test_curve_does_not_depend_on_current_device_limit(self):
-        for device_value in (1, 11, 70, 100):
-            variables = self.new_cycle(20)
-            variables["device_opening_limit"] = device_value
-            self.assertEqual(self.step(variables, 5), 10)
-
-    def test_small_base_stays_above_zero(self):
-        self.assertEqual(self.step(self.new_cycle(1), -10), 1)
-
-    def test_disabled_outdoor_sensor_preserves_existing_base(self):
-        self.assertEqual(self.step(self.new_cycle(11), None, enabled=False), 11)
-
-    def test_unavailable_outdoor_sensor_uses_conservative_quarter(self):
-        self.assertEqual(self.step(self.new_cycle(20), None, valid=False), 5)
-
-    def test_cooling_reduces_opening_immediately(self):
-        variables = self.new_cycle()
-        self.assertEqual(self.step(variables, 20), 15)
-        self.assertEqual(self.step(variables, -1, 1), 4)
-
-    def test_hysteresis_does_not_increase_opening_near_boundary(self):
-        variables = self.new_cycle()
-        self.assertEqual(self.step(variables, 14), 11)
-        self.assertEqual(self.step(variables, 15.5, 300), 11)
-
-    def test_increase_waits_for_continuous_warming(self):
-        variables = self.new_cycle()
-        self.step(variables, 14)
-        self.assertEqual(self.step(variables, 16.1, 1), 11)
-        self.assertEqual(self.step(variables, 16.2, 120), 11)
-        self.assertEqual(self.step(variables, 16.3, 121), 15)
-
-    def test_temperature_drop_cancels_warmup(self):
-        variables = self.new_cycle()
-        self.step(variables, 14)
-        self.step(variables, 16.2, 1)
-        self.step(variables, 14.5, 60)
-        self.assertEqual(self.step(variables, 16.2, 121), 11)
-        self.assertEqual(self.step(variables, 16.2, 241), 15)
+        cls.loop = cls.bp["actions"][1]["repeat"]["sequence"][1]["variables"]
 
     def test_outdoor_sensor_is_removed_from_automatic_room_lookup(self):
         env = NativeEnvironment(undefined=StrictUndefined)
         result = env.from_string(self.bp["variables"]["temperature_entities"]).render(
-            selected_temperature_sensors=["sensor.room", "sensor.oair"],
-            outdoor_temperature_entities=["sensor.oair"])
+            selected_temperature_sensors=["sensor.room", "sensor.outdoor"],
+            outdoor_temperature_entities=["sensor.outdoor"])
         self.assertEqual(result, ["sensor.room"])
 
-    def test_only_automatically_opened_windows_are_adjusted(self):
-        condition = self.bp["actions"][1]["repeat"]["sequence"][1]["if"][0]["value_template"]
-        env = NativeEnvironment(undefined=StrictUndefined)
-        variables = dict(readings=SimpleNamespace(outdoor_enabled=True), sensor_opening_entity="number.limit",
-                         outdoor_thresholds_valid=True, automatic_windows=[], close_windows=[],
-                         effective_opening_limit=4, last_applied_opening_limit=15, opening_position=0)
-        self.assertFalse(env.from_string(condition).render(**variables))
-        variables["automatic_windows"] = ["cover.automatic"]
-        self.assertTrue(env.from_string(condition).render(**variables))
-        variables["close_windows"] = ["cover.automatic"]
-        self.assertFalse(env.from_string(condition).render(**variables))
-
-    def readings(self, outdoor_state, outdoor_unit, apply_limit=True, *, co2="1500", co2_unit="ppm"):
+    def readings(self, outdoor_state, outdoor_unit, *, co2="1500", co2_unit="ppm", **source):
         states = {"sensor.room": "23", "sensor.co2": co2, "sensor.outdoor": outdoor_state}
         units = {"sensor.room": "°C", "sensor.co2": co2_unit, "sensor.outdoor": outdoor_unit}
+        units["weather.home"] = "°F"
         env = NativeEnvironment(undefined=StrictUndefined)
-        env.globals.update(states=lambda entity: states[entity], state_attr=lambda entity, attr: units[entity],
+        env.globals.update(now=lambda: 10000, as_timestamp=lambda stamp, default=None: stamp,
+                           states=lambda entity: states[entity], state_attr=lambda entity, attr: units[entity],
                            is_number=lambda value: value not in ["unknown", "unavailable"])
         result = env.from_string(self.bp["variables"]["readings"]).render(
             co2_entities=["sensor.co2"], tvoc_entities=[], temperature_entities=["sensor.room"],
-            outdoor_temperature_entities=["sensor.outdoor"], apply_outdoor_opening_limit=apply_limit, selected_area="room", co2_open=1000, co2_close=800,
-            tvoc_open=500, tvoc_close=250)
+            outdoor_temperature_entities=["sensor.outdoor"], selected_area="room", co2_open=1000, co2_close=800,
+            tvoc_open=500, tvoc_close=250, **source)
         return ast.literal_eval(result.strip()) if isinstance(result, str) else result
 
-    def test_warm_weather_independent_of_opening_limit(self):
+    def test_hourly_forecast_and_position_fallback(self):
+        env = NativeEnvironment(undefined=StrictUndefined)
+        opening = env.from_string(self.bp["variables"]["opening_position"])
+        levels = [dict(minimum=10, position=25), dict(minimum=0, position=8)]
+        for rows, celsius, position in [
+            ([dict(datetime=11000, temperature=50), dict(datetime=14000, temperature=32)], 10, 25),
+            ([dict(datetime=5000, temperature=80)], None, 8),
+            ([], None, 8),
+        ]:
+            with self.subTest(rows=rows):
+                readings = self.readings("30", "°C", outdoor_source="forecast",
+                                        forecast_entity="weather.home",
+                                        forecast_response={"weather.home": {"forecast": rows}})
+                self.assertEqual(readings["outdoor_temperature"], celsius)
+                self.assertEqual(readings["outdoor_valid"], celsius is not None)
+                self.assertEqual(opening.render(readings=readings, temperature_positions=levels,
+                                                fixed_opening_position=40), position)
+                self.assertEqual(opening.render(readings=readings, temperature_positions=[],
+                                                fixed_opening_position=40), 40)
+
+    def test_warm_weather_uses_selected_outdoor_sensor(self):
         env = NativeEnvironment(undefined=StrictUndefined)
         active = env.from_string(self.bp["variables"]["warm_weather_active"])
         for outside, enabled, expected in [("21", True, True), ("20.9", True, False),
                                            ("23", False, False), ("unavailable", True, False)]:
             with self.subTest(outside=outside, enabled=enabled):
-                readings = self.readings(outside, "°C", apply_limit=False)
-                self.assertFalse(readings["outdoor_enabled"])
+                readings = self.readings(outside, "°C")
                 self.assertEqual(active.render(readings=readings, keep_open_in_warm_weather=enabled,
                                                warm_outdoor_threshold=21), expected)
 
-    def test_warm_opening_still_requires_room_heat_and_configured_limit(self):
+    def test_warm_opening_still_requires_room_heat(self):
         env = NativeEnvironment(undefined=StrictUndefined)
         env.tests["is_state"] = lambda entity, state: state == "closed"
         sequence = self.bp["actions"][1]["repeat"]["sequence"]
@@ -133,16 +74,13 @@ class OpeningLimitCurve(unittest.TestCase):
         conditions = [self.bp["conditions"][1], choose[1]["conditions"][0]]
         for condition in conditions:
             template = env.from_string(condition["value_template"])
-            for room, curve, number, expected in [(23, False, "", True), (18, False, "", False),
-                                                   (23, True, "", False), (23, True, "number.limit", True)]:
-                with self.subTest(condition=condition["alias"], room=room, curve=curve, number=number):
-                    readings = dict(air_valid=False, high=False, temperature_valid=True, temperature=room,
-                                    outdoor_enabled=curve)
+            for room, expected in [(23, True), (18, False)]:
+                with self.subTest(condition=condition["alias"], room=room):
+                    readings = dict(temperature_valid=True, temperature=room)
                     candidates = env.from_string(self.loop["opening_windows"]).render(
                         readings=readings, ventilation_demand=True, periodic_due=False,
                         co2_override_demand=False, reopening_temperature=21, windows=["cover.test"],
-                        resting_windows=["cover.test"], opening_position=0,
-                        sensor_opening_entity=number, outdoor_thresholds_valid=True)
+                        resting_windows=["cover.test"], opening_position=0)
                     self.assertEqual(template.render(opening_windows=candidates, open_windows=[]), expected)
 
     def test_warm_weather_suppresses_air_closure_but_keeps_cold_protection(self):
@@ -153,10 +91,6 @@ class OpeningLimitCurve(unittest.TestCase):
                                              automatic_windows=["cover.auto"], cold_close_windows=["cover.cold"],
                                              periodic_deadlines={}, periodic_close_windows=[],
                                              warm_weather_active=warm), expected)
-
-    def test_unconfigured_optional_number_still_compiles(self):
-        target = self.bp["actions"][1]["repeat"]["sequence"][1]["then"][0]["target"]["entity_id"]
-        self.assertEqual(target, "{{ sensor_opening_entity }}")
 
     def test_cold_override_requires_a_valid_high_co2_reading(self):
         for state, unit, expected in (("1000", "ppm", True), ("999", "ppm", False),
@@ -179,19 +113,6 @@ class OpeningLimitCurve(unittest.TestCase):
         self.assertTrue(result["valid"])
         self.assertFalse(result["outdoor_valid"])
 
-    def test_missing_opening_actuator_blocks_new_opening_but_not_manual_window_protection(self):
-        env = NativeEnvironment(undefined=StrictUndefined)
-        windows = ["cover.window"]
-        variables = dict(windows=windows, readings=dict(temperature_valid=True, temperature=23, outdoor_enabled=True),
-                         reopening_temperature=22, sensor_opening_entity="", outdoor_thresholds_valid=True,
-                         ventilation_demand=True, periodic_due=False, co2_override_demand=False,
-                         resting_windows=windows, opening_position=0)
-        template = self.bp["conditions"][1]["value_template"]
-        env.tests["is_state"] = lambda entity, state: state == "closed"
-        candidates = env.from_string(self.loop["opening_windows"]).render(**variables)
-        self.assertFalse(env.from_string(template).render(open_windows=[], opening_windows=candidates))
-        self.assertTrue(env.from_string(template).render(open_windows=windows, opening_windows=[]))
-
 
 class PeriodicVentilation(unittest.TestCase):
     class CoverStates(dict):
@@ -202,7 +123,7 @@ class PeriodicVentilation(unittest.TestCase):
     def setUpClass(cls):
         cls.bp = load("air-quality-window-ventilation.yaml")
         cls.sequence = cls.bp["actions"][1]["repeat"]["sequence"]
-        cls.loop = cls.sequence[0]["variables"]
+        cls.loop = cls.sequence[1]["variables"]
 
     def setUp(self):
         self.env = NativeEnvironment(undefined=StrictUndefined)
@@ -260,7 +181,7 @@ class PeriodicVentilation(unittest.TestCase):
         self.assertEqual(self.render(
             self.loop["opening_windows"], windows=list(self.windows), periodic_due=True,
             ventilation_demand=False, co2_override_demand=False, reopening_temperature=22,
-            readings=dict(temperature_valid=True, temperature=23, outdoor_enabled=False),
+            readings=dict(temperature_valid=True, temperature=23),
         ), [])
 
     def test_periodic_mode_can_run_without_air_quality_sensors(self):
@@ -270,26 +191,23 @@ class PeriodicVentilation(unittest.TestCase):
         self.assertTrue(self.render(condition, periodic_ventilation_enabled=True, **values))
         self.assertFalse(self.render(condition, periodic_ventilation_enabled=False, **values))
 
-    def test_periodic_opening_still_requires_room_heat_and_opening_limit(self):
+    def test_periodic_opening_still_requires_room_heat(self):
         opening = next(action["choose"][1] for action in self.sequence if "choose" in action)
         for condition in (self.bp["conditions"][1], opening["conditions"][0]):
-            for room, outdoor_limit, actuator, expected in (
-                (22, False, "", True), (21, False, "", False), (22, True, "", False),
-            ):
-                with self.subTest(condition=condition["alias"], room=room, limit=outdoor_limit):
+            for room, expected in [(22, True), (21, False)]:
+                with self.subTest(condition=condition["alias"], room=room):
                     candidates = self.render(
                         self.loop["opening_windows"], windows=list(self.windows), periodic_due=True,
                         ventilation_demand=False, co2_override_demand=False, reopening_temperature=22,
-                        readings=dict(temperature_valid=True, temperature=room, outdoor_enabled=outdoor_limit),
-                        outdoor_thresholds_valid=True, sensor_opening_entity=actuator,
+                        readings=dict(temperature_valid=True, temperature=room),
                     )
                     self.assertEqual(self.render(condition["value_template"], windows=list(self.windows),
                                                  opening_windows=candidates), expected)
 
     def test_high_co2_can_start_and_repeat_a_cold_cycle_after_the_pause(self):
         values = dict(windows=list(self.windows), reopening_temperature=22, minimum_temperature=20,
-                      cold_ventilation_pause=60, outdoor_thresholds_valid=True, sensor_opening_entity="",
-                      readings=dict(temperature_valid=True, temperature=19, outdoor_enabled=False,
+                      cold_ventilation_pause=60,
+                      readings=dict(temperature_valid=True, temperature=19,
                                     air_valid=False, high=True, co2_high=True),
                       periodic_due=False, warm_weather_active=False, allow_cold_co2_ventilation=True)
         for key in ("co2_override_demand", "ventilation_demand"):
@@ -322,7 +240,7 @@ class PeriodicVentilation(unittest.TestCase):
         ):
             with self.subTest(enabled=enabled, co2_high=co2_high, temperature_valid=temperature_valid):
                 readings = dict(temperature_valid=temperature_valid, temperature=19,
-                                outdoor_enabled=False, co2_high=co2_high)
+                                co2_high=co2_high)
                 override = self.render(self.loop["co2_override_demand"],
                                        allow_cold_co2_ventilation=enabled, readings=readings)
                 self.assertEqual(self.render(
@@ -379,8 +297,8 @@ class PeriodicVentilation(unittest.TestCase):
         self.env.globals["state_attr"] = lambda entity, attr: statuses[entity].get(attr)
         variables = dict(
             windows=list(self.windows), opening_position=35, closing_position=10,
-            readings=dict(temperature_valid=True, temperature=23, outdoor_enabled=True),
-            reopening_temperature=22, sensor_opening_entity="", outdoor_thresholds_valid=True,
+            readings=dict(temperature_valid=True, temperature=23),
+            reopening_temperature=22,
             ventilation_demand=False, periodic_due=True, co2_override_demand=False,
             periodic_deadlines={first: self.now}, automatic_windows=[first],
         )
@@ -404,7 +322,7 @@ class PeriodicVentilation(unittest.TestCase):
     def test_percentage_commands_and_legacy_fallback(self):
         close, open_ = next(action["choose"] for action in self.sequence if "choose" in action)
         close_steps = close["sequence"][0]["repeat"]["sequence"]
-        open_steps = open_["sequence"][1]["repeat"]["sequence"]
+        open_steps = open_["sequence"][0]["repeat"]["sequence"]
         close_service = next(step for step in close_steps if step.get("target"))
         open_service = next(step for step in open_steps if step.get("target"))
         partial = next(step["variables"]["partial_close"] for step in close_steps

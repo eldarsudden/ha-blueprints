@@ -12,7 +12,7 @@ blueprint:
     the next cycle. TVOC-only, warm-weather and periodic demand still require a warm room.
 
     Optional warm-weather ventilation opens windows even when air quality is normal and keeps
-    them open while every selected outdoor sensor meets the warm-weather threshold. The room
+    them open while the selected temperature source meets the warm-weather threshold. The room
     must still be warm enough to open, and the low indoor temperature protection stays active.
     When the outdoor temperature drops, normal air quality control resumes. If air quality is
     already normal, the automation closes the windows it opened. Missing or invalid outdoor
@@ -20,7 +20,7 @@ blueprint:
 
     Optional periodic ventilation opens the windows on a fixed schedule in Home Assistant's
     local time. At each scheduled time, all selected windows must be at rest and the indoor
-    opening threshold and opening limit still apply. Home Assistant skips missed times and
+    opening threshold still applies. Home Assistant skips missed times and
     resumes the same schedule after a restart. At the end of the cycle it closes the windows
     it opened, unless high CO₂ or TVOC or warm weather calls for continued ventilation. Low
     indoor temperature can end the cycle early. Periodic ventilation can run without CO₂ or
@@ -38,8 +38,10 @@ blueprint:
     low-temperature timer uses only indoor temperature sensors and restarts when valid
     readings return after an interruption.
 
-    Set an opening position for covers that support percentage commands. Leave it at 0 to use
-    the separate motor opening limit controls. Set a closing position above 0 to leave windows
+    Choose outdoor sensors or an hourly weather forecast for outdoor temperature. An
+    optional temperature table sets the cover position when opening. Without a table,
+    set a fixed position for covers that support percentage commands. Leave it at 0 to use
+    the standard cover opening command. Set a closing position above 0 to leave windows
     partly open when ventilation ends, including when the room gets cold. Windows at or below
     that position can open again on the next ventilation cycle.
 
@@ -50,11 +52,6 @@ blueprint:
     Activity when a window is open or when the conditions for opening are met. The reason for
     each command appears in the activity for the affected window. Commands are spaced one
     second apart.
-
-    An optional outdoor sensor near the window, such as an O-Air sensor, can reduce the base
-    opening limit to 100%, 75%, 50%, or 25% of the value entered in this blueprint. The
-    motor's current setting is independent of that base, and the indoor temperature still
-    controls low-temperature protection.
   domain: automation
   source_url: https://github.com/eldarsudden/ha-blueprints/blob/master/air-quality-window-ventilation.yaml
   homeassistant:
@@ -93,11 +90,11 @@ blueprint:
       collapsed: false
       input:
         opening_position:
-          name: "Ventilation opening limit"
+          name: "Ventilation opening position"
           description: >-
             Set the cover position used for ventilation. Use a value above the closing position.
-            This applies to covers that support position commands. Set to 0 to use the motor
-            opening limit settings instead.
+            This applies to covers that support position commands. Set to 0 to use the standard
+            cover opening command.
           default: 0
           selector:
             number:
@@ -106,6 +103,34 @@ blueprint:
               step: 1
               unit_of_measurement: "%"
               mode: slider
+        temperature_positions:
+          name: "Opening positions by outdoor temperature"
+          description: >-
+            Optional. At opening, use the position for the highest minimum temperature reached.
+            Below all thresholds or without a valid reading, use the smallest configured
+            position. Set every position above the closing position.
+          default: []
+          selector:
+            object:
+              multiple: true
+              fields:
+                minimum:
+                  label: "Minimum outdoor temperature"
+                  required: true
+                  selector:
+                    number:
+                      min: -60
+                      max: 60
+                      unit_of_measurement: "°C"
+                      mode: box
+                position:
+                  label: "Opening position"
+                  required: true
+                  selector:
+                    number:
+                      min: 1
+                      max: 100
+                      unit_of_measurement: "%"
         closing_position:
           name: "Closing position"
           description: >-
@@ -120,63 +145,28 @@ blueprint:
               step: 1
               unit_of_measurement: "%"
               mode: slider
-    motor_opening_limit_section:
-      name: "Motor opening limit"
-      icon: mdi:window-shutter
-      collapsed: true
-      input:
-        sensor_opening_entity:
-          name: "Motor opening limit entity"
-          description: >-
-            For covers that do not support position commands, select the number entity that sets
-            the motor's opening limit. The automation sets the limit before opening and uses
-            cover actions to open and close. Leave this empty to use the motor's current limit.
-          default: ""
-          selector:
-            entity:
-              filter:
-              - domain:
-                - number
-              multiple: false
-              reorder: false
-        sensor_opening_percentage:
-          name: "Motor base opening limit"
-          description: >-
-            This value sets the base for the outdoor temperature adjustment. A 15% base gives
-            15%, 11%, 8%, and 4% of motor travel. The blueprint uses this value as a fixed
-            limit when no outdoor sensor is selected.
-          default: 15
-          selector:
-            number:
-              min: 1.0
-              max: 100.0
-              step: 1.0
-              unit_of_measurement: '%'
-              mode: slider
 
     outdoor_section:
-      name: "Outdoor temperature and opening limit"
-      icon: mdi:thermometer-low
+      name: "Outdoor temperature source"
+      icon: mdi:weather-partly-cloudy
       collapsed: true
       input:
-        apply_outdoor_opening_limit:
-          name: "Reduce the opening limit in cold weather"
-          description: >-
-            Select an opening limit number entity to adjust it by temperature. Turn off this
-            adjustment if the outdoor sensors are only for continuous ventilation. The
-            configured base limit still applies.
-          default: true
+        outdoor_source:
+          name: "Temperature source"
+          default: sensor
           selector:
-            boolean: {}
+            select:
+              options:
+                - label: "Temperature sensor"
+                  value: sensor
+                - label: "Hourly weather forecast"
+                  value: forecast
         outdoor_temperature_sensors:
-          name: "Outdoor temperature sensors near the window"
+          name: "Outdoor temperature sensors"
           description: >-
-            Use a sensor such as O-Air as a proxy for outdoor temperature. With several
-            sensors, the lowest reading is used. These sensors are excluded from automatic
-            indoor sensor discovery, so keep them out of the explicit indoor selection as
-            well. Choose an opening limit number entity to enable the adjustment. Without an
-            outdoor sensor, the adjustment is disabled. Invalid readings use the most
-            conservative setting of 25% of the base.
+            Choose the sensors used in temperature sensor mode. With several
+            sensors, the automation uses the lowest reading. These sensors are excluded from
+            indoor temperature readings.
           default: []
           selector:
             entity:
@@ -187,59 +177,16 @@ blueprint:
                 device_class:
                 - temperature
               reorder: false
-        outdoor_warm_threshold:
-          name: "Minimum temperature for 100% of the base limit"
-          default: 15
-          selector:
-            number:
-              min: -40.0
-              max: 40.0
-              step: 0.5
-              unit_of_measurement: °C
-              mode: box
-        outdoor_cool_threshold:
-          name: "Minimum temperature for 75% of the base limit"
-          default: 10
-          selector:
-            number:
-              min: -40.0
-              max: 40.0
-              step: 0.5
-              unit_of_measurement: °C
-              mode: box
-        outdoor_cold_threshold:
-          name: "Minimum temperature for 50% of the base limit (25% below)"
-          default: 0
-          selector:
-            number:
-              min: -40.0
-              max: 40.0
-              step: 0.5
-              unit_of_measurement: °C
-              mode: box
-        outdoor_hysteresis:
-          name: "Temperature margin before increasing the opening limit"
-          default: 1
-          selector:
-            number:
-              min: 0.0
-              max: 5.0
-              step: 0.5
-              unit_of_measurement: °C
-              mode: slider
-        outdoor_warmup_seconds:
-          name: "Warm-up time before increasing the opening limit"
+        forecast_entity:
+          name: "Weather forecast"
           description: >-
-            The limit is reduced immediately when it gets colder. Increasing it requires a
-            sustained rise in temperature.
-          default: 120
+            Select a weather entity that provides hourly forecasts. The automation uses the
+            nearest hourly forecast for opening positions and warm-weather ventilation.
+          default: ""
           selector:
-            number:
-              min: 0.0
-              max: 1800.0
-              step: 30.0
-              unit_of_measurement: s
-              mode: box
+            entity:
+              filter:
+                - domain: weather
 
     co2_section:
       name: "CO₂"
@@ -518,23 +465,17 @@ variables:
   cold_close_delay: !input temperature_close_delay
   allow_cold_co2_ventilation: !input allow_cold_co2_ventilation
   cold_ventilation_pause: !input cold_ventilation_pause
-  opening_position: !input opening_position
+  fixed_opening_position: !input opening_position
+  temperature_positions: !input temperature_positions
+  outdoor_source: !input outdoor_source
+  forecast_entity: !input forecast_entity
   closing_position: !input closing_position
-  sensor_opening_entity: !input sensor_opening_entity
-  sensor_opening_percentage: !input sensor_opening_percentage
   outdoor_temperature_entities: !input outdoor_temperature_sensors
-  apply_outdoor_opening_limit: !input apply_outdoor_opening_limit
   keep_open_in_warm_weather: !input keep_open_in_warm_weather
   warm_outdoor_threshold: !input warm_outdoor_threshold
   periodic_ventilation_enabled: !input periodic_ventilation_enabled
   periodic_interval_minutes: !input periodic_interval_minutes
   periodic_duration_minutes: !input periodic_duration_minutes
-  outdoor_warm: !input outdoor_warm_threshold
-  outdoor_cool: !input outdoor_cool_threshold
-  outdoor_cold: !input outdoor_cold_threshold
-  outdoor_hysteresis: !input outdoor_hysteresis
-  outdoor_warmup_seconds: !input outdoor_warmup_seconds
-  outdoor_thresholds_valid: "{{ outdoor_warm | float > outdoor_cool | float > outdoor_cold | float }}"
 
   temperature_entities: &temperature_entities_template >-
     {% set candidates = selected_temperature_sensors if selected_temperature_sensors | count > 0
@@ -603,7 +544,8 @@ variables:
         {% set ns.temperatures = ns.temperatures + [celsius | round(3)] %}
       {% endif %}
     {% endfor %}
-    {% for entity in outdoor_temperature_entities %}
+    {% set forecasting = outdoor_source | default('sensor') == 'forecast' %}
+    {% for entity in ([] if forecasting else outdoor_temperature_entities) %}
       {% set value = states(entity) %}
       {% set unit = state_attr(entity, 'unit_of_measurement') %}
       {% if not is_number(value) or unit not in ['°C', '°F', 'K'] %}
@@ -616,6 +558,26 @@ variables:
         {% set ns.outdoor_values = ns.outdoor_values + [celsius | round(3)] %}
       {% endif %}
     {% endfor %}
+    {% if forecasting and forecast_entity and forecast_response is defined %}
+      {% set unit = state_attr(forecast_entity, 'temperature_unit') %}
+      {% set hour = as_timestamp(now()) %}
+      {% set nearest = namespace(distance=3601, value=none) %}
+      {% for row in (forecast_response or {}).get(forecast_entity, {}).get('forecast') or [] %}
+        {% set stamp = as_timestamp(row.datetime | default(none), none) %}
+        {% if stamp is not none and row.temperature is defined and is_number(row.temperature) %}
+          {% set distance = (stamp - hour) | abs %}
+          {% if distance < nearest.distance and distance <= 3600 %}
+            {% set nearest.distance = distance %}
+            {% set nearest.value = row.temperature | float %}
+          {% endif %}
+        {% endif %}
+      {% endfor %}
+      {% if nearest.value is not none and unit in ['°C', '°F', 'K'] %}
+        {% set v = nearest.value %}
+        {% set ns.outdoor_values = [((v - 32) * 5 / 9 if unit == '°F'
+           else v - 273.15 if unit == 'K' else v) | round(3)] %}
+      {% endif %}
+    {% endif %}
     {% set air_valid = ns.air_valid and co2_entities | count + tvoc_entities | count > 0
                        and ns.tvoc_units | unique | list | count <= 1 %}
     {% set temperature_valid = ns.temperature_valid and ns.temperatures | count > 0 %}
@@ -624,10 +586,15 @@ variables:
             errors=ns.errors, high=ns.high, co2_high=ns.co2_high, high_sources=ns.high_sources,
             recovered=ns.recovered,
             temperature=ns.temperatures | min if ns.temperatures | count > 0 else none,
-            outdoor_enabled=apply_outdoor_opening_limit and outdoor_temperature_entities | count > 0,
             outdoor_valid=ns.outdoor_valid and ns.outdoor_values | count > 0,
             outdoor_temperature=ns.outdoor_values | min if ns.outdoor_values | count > 0 else none) }}
 
+  opening_position: &opening_position_template >-
+    {% set levels = temperature_positions %}
+    {% set matches = levels | selectattr('minimum', 'le', readings.outdoor_temperature)
+       | sort(attribute='minimum', reverse=true) | list if readings.outdoor_valid else [] %}
+    {{ matches[0].position if matches else
+       (levels | map(attribute='position') | min if levels else fixed_opening_position) }}
   warm_weather_active: &warm_weather_active_template >-
     {{ keep_open_in_warm_weather and readings.outdoor_valid
        and readings.outdoor_temperature >= warm_outdoor_threshold | float }}
@@ -677,8 +644,7 @@ variables:
       {% set candidates = (candidates | select('in', positionable_windows) | list)
          if opening_position | int > closing_position | int else [] -%}
     {% endif -%}
-    {% if readings.temperature_valid and (opening_position | int > 0 or not readings.outdoor_enabled
-          or (sensor_opening_entity | length > 0 and outdoor_thresholds_valid)) -%}
+    {% if readings.temperature_valid -%}
       {%- if readings.temperature >= reopening_temperature | float -%}
         {{ candidates if ventilation_demand or
            (periodic_due and candidates | count == windows | count) else [] }}
@@ -705,7 +671,7 @@ conditions:
     alias: "Check that sensors and thresholds are configured"
     value_template: >-
       {{ windows | count > 0
-         and (periodic_ventilation_enabled or co2_entities | count + tvoc_entities | count > 0)
+         and (periodic_ventilation_enabled or keep_open_in_warm_weather | default(false) or co2_entities | count + tvoc_entities | count > 0)
          and (co2_entities | count == 0 or co2_open | float > co2_close | float)
          and (tvoc_entities | count == 0 or tvoc_open | float > tvoc_close | float)
          and reopening_temperature | float > minimum_temperature | float }}
@@ -715,30 +681,49 @@ conditions:
   - condition: template
     alias: "Check for open windows or conditions that allow opening"
     value_template: >-
-      {{ open_windows | count > 0 or opening_windows | count > 0 }}
+      {{ open_windows | count > 0 or opening_windows | count > 0
+         or (outdoor_source | default('sensor') == 'forecast' and keep_open_in_warm_weather
+             and forecast_entity and readings.temperature_valid
+             and readings.temperature >= reopening_temperature | float) }}
 
 actions:
   - variables:
+      forecast_response: {}
+      next_forecast_check: 0
       cold_since: {}
       automatic_windows: []
       periodic_deadlines: {}
-      outdoor_band: null
-      warming_since: null
-      warming_target: null
-      last_applied_opening_limit: null
   - repeat:
       while:
         - condition: template
           value_template: "{{ true }}"
       sequence:
+        - if:
+            - condition: template
+              value_template: >-
+                {{ outdoor_source == 'forecast' and forecast_entity
+                   and (temperature_positions or keep_open_in_warm_weather)
+                   and as_timestamp(now()) >= next_forecast_check }}
+          then:
+            - variables:
+                forecast_response: {}
+                next_forecast_check: "{{ as_timestamp(now()) + 600 }}"
+            - action: weather.get_forecasts
+              continue_on_error: true
+              target:
+                entity_id: "{{ forecast_entity }}"
+              data:
+                type: hourly
+              response_variable: forecast_response
         - variables:
             temperature_entities: *temperature_entities_template
             observed_entities: "{{ (co2_entities + tvoc_entities + temperature_entities + outdoor_temperature_entities + windows) | unique | list }}"
+            readings: *readings_template
+            opening_position: *opening_position_template
             positionable_windows: *positionable_windows_template
             observed_states: >-
               {{ observed_entities | map('states') | list
                  + (positionable_windows | map('state_attr', 'current_position') | list) }}
-            readings: *readings_template
             warm_weather_active: *warm_weather_active_template
             # A clock tick grants one opening attempt even if the run continues to monitor windows.
             periodic_due: "{{ periodic_due and repeat.first }}"
@@ -747,40 +732,6 @@ actions:
             resting_windows: *resting_windows_template
             open_windows: *open_windows_template
             opening_windows: *opening_windows_template
-            nominal_outdoor_band: >-
-              {% if not readings.outdoor_enabled %}0
-              {% elif not readings.outdoor_valid or not outdoor_thresholds_valid %}3
-              {% elif readings.outdoor_temperature >= outdoor_warm | float %}0
-              {% elif readings.outdoor_temperature >= outdoor_cool | float %}1
-              {% elif readings.outdoor_temperature >= outdoor_cold | float %}2
-              {% else %}3{% endif %}
-            candidate_outdoor_band: >-
-              {% set nominal = nominal_outdoor_band | int %}
-              {% if outdoor_band is none or nominal >= outdoor_band | int %}
-                {{ nominal }}
-              {% else %}
-                {% set boundaries = [outdoor_warm | float, outdoor_cool | float, outdoor_cold | float] %}
-                {% set ns = namespace(band=outdoor_band | int) %}
-                {% for band in range(outdoor_band | int, nominal, -1) %}
-                  {% if ns.band == band and readings.outdoor_temperature >= boundaries[band - 1] + outdoor_hysteresis | float %}
-                    {% set ns.band = band - 1 %}
-                  {% endif %}
-                {% endfor %}
-                {{ ns.band }}
-              {% endif %}
-            warming_since: >-
-              {{ (warming_since if warming_since is not none and warming_target == candidate_outdoor_band | int
-                  else as_timestamp(now()))
-                 if outdoor_band is not none and candidate_outdoor_band | int < outdoor_band | int else none }}
-            outdoor_band: >-
-              {{ candidate_outdoor_band | int
-                 if outdoor_band is none or candidate_outdoor_band | int >= outdoor_band | int
-                    or (warming_since is not none and as_timestamp(now()) - warming_since >= outdoor_warmup_seconds | float)
-                 else outdoor_band | int }}
-            warming_target: "{{ candidate_outdoor_band | int if candidate_outdoor_band | int < outdoor_band | int else none }}"
-            effective_opening_limit: >-
-              {{ [1, (sensor_opening_percentage | float * [1, 0.75, 0.5, 0.25][outdoor_band | int]) | round(0) | int] | max
-                 if readings.outdoor_enabled else sensor_opening_percentage | float }}
             # Keep ownership through unavailable states. At expiry, ongoing demand takes
             # over and the window returns to the regular closing rules.
             periodic_deadlines: >-
@@ -824,42 +775,6 @@ actions:
                   + (automatic_windows | reject('in', periodic_deadlines) | list
                      if readings.air_valid and readings.recovered and not warm_weather_active else []))
                  | unique | list }}
-
-        # Only windows opened by this run are adjusted. The base above comes
-        # exclusively from the blueprint input, never from a device reading.
-        - if:
-            - condition: template
-              value_template: >-
-                {{ opening_position | int == 0 and readings.outdoor_enabled
-                   and sensor_opening_entity | length > 0
-                   and outdoor_thresholds_valid and automatic_windows | count > 0
-                   and close_windows | count == 0
-                   and effective_opening_limit != last_applied_opening_limit }}
-          then:
-            - action: number.set_value
-              target:
-                entity_id: "{{ sensor_opening_entity }}"
-              data:
-                value: "{{ effective_opening_limit }}"
-            - variables:
-                last_applied_opening_limit: "{{ effective_opening_limit }}"
-            - repeat:
-                for_each: "{{ automatic_windows }}"
-                sequence:
-                  - action: cover.open_cover
-                    target:
-                      entity_id: "{{ repeat.item }}"
-                  - action: logbook.log
-                    continue_on_error: true
-                    data:
-                      name: "Проветривание · Opening limit"
-                      entity_id: "{{ repeat.item }}"
-                      message: >-
-                        Лимит {{ effective_opening_limit }}% из базы blueprint
-                        {{ sensor_opening_percentage }}%; температура у окна
-                        {{ readings.outdoor_temperature if readings.outdoor_valid else 'недоступна' }} °C.
-                  - delay:
-                      seconds: 1
 
         - choose:
             - conditions:
@@ -916,20 +831,6 @@ actions:
                   alias: "Check the opening conditions"
                   value_template: "{{ opening_windows | count > 0 }}"
               sequence:
-                - choose:
-                    - conditions:
-                        - condition: template
-                          value_template: "{{ opening_position | int == 0 and sensor_opening_entity | length > 0 }}"
-                      sequence:
-                        - action: number.set_value
-                          target:
-                            entity_id: "{{ sensor_opening_entity }}"
-                          data:
-                            value: "{{ effective_opening_limit }}"
-                        - variables:
-                            last_applied_opening_limit: "{{ effective_opening_limit }}"
-                        - delay:
-                            seconds: 1
                 - repeat:
                     for_each: "{{ opening_windows }}"
                     sequence:

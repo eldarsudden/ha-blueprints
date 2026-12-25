@@ -2,8 +2,14 @@
 
 [Import the blueprint](https://github.com/eldarsudden/ha-blueprints/blob/master/occupancy-auto-off.yaml).
 
-Select the zone's occupancy sensor, optional illuminance sensor and shared light
-list, then configure the two lighting sections.
+Select the zone's occupancy sensor and optional illuminance sensor. Choose
+individual **Lights**, entire **Areas**, or both. Add any lights that should
+remain untouched to **Exclude lights**. Exclusions apply to brightness changes,
+automatic turn-on and delayed shutoff. Area membership is resolved each time the
+automation runs. If an opaque group controls an excluded member, exclude the
+group as well and select its individual members instead.
+
+Then configure the two lighting sections.
 
 ## Lighting when vacant
 

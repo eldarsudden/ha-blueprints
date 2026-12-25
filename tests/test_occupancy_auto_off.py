@@ -57,8 +57,17 @@ class OccupancyLighting(unittest.TestCase):
                 light("group", "on", entity_id=["light.bright", "light.at_limit"]),
             )
         }
+        self.lights["sensor.lux"] = SimpleNamespace(
+            entity_id="sensor.lux", domain="sensor", state="12", attributes={}
+        )
+        self.areas = {
+            "kitchen": ["light.group", "light.bright", "light.dim", "light.off",
+                        "sensor.lux"],
+            "living": ["light.at_limit", "light.off_no_attribute", "light.off"],
+        }
         self.env = Environment(undefined=StrictUndefined)
-        self.env.globals.update(expand=self.expand, is_number=is_number)
+        self.env.globals.update(expand=self.expand, is_number=is_number,
+                                area_entities=lambda area: self.areas.get(area, []))
 
     def expand(self, ids):
         if isinstance(ids, str):
@@ -76,9 +85,27 @@ class OccupancyLighting(unittest.TestCase):
     def render(self, template, **values):
         return literal_eval(self.env.from_string(template).render(**values).strip())
 
+    def selected(self, lights=(), areas=(), excluded=()):
+        return self.render(self.variables["selected_light_ids"], light_entities=list(lights),
+                           light_areas=list(areas), excluded_lights=list(excluded))
+
+    def test_area_selection_exclusions_and_deduplication(self):
+        self.assertEqual(self.selected(areas=["kitchen"], excluded=["light.off"]),
+                         ["light.bright", "light.dim"])
+        self.assertNotIn("light.at_limit", self.selected(areas=["kitchen"]))
+        self.assertCountEqual(
+            self.selected(lights=["light.bright", "light.off_no_attribute"],
+                          areas=["kitchen", "living"], excluded=["light.group"]),
+            ["light.dim", "light.off", "light.off_no_attribute"],
+        )
+        self.assertEqual(self.selected(lights=["light.off"], excluded=["light.off"]), [])
+        self.assertEqual(self.selected(areas=["missing"]), [])
+        self.assertEqual(self.selected(), [])
+
     def test_single_light_list_two_lighting_sections(self):
         inputs = self.config["blueprint"]["input"]
         self.assertEqual(list(inputs), ["occupancy_sensor", "illuminance_sensor", "light_entities",
+                                        "light_areas", "excluded_lights",
                                         "vacancy_dimming", "presence_lighting", "exhaust"])
         vacant = inputs["vacancy_dimming"]["input"]
         occupied = inputs["presence_lighting"]["input"]
@@ -150,7 +177,7 @@ class OccupancyLighting(unittest.TestCase):
     def test_arrival_adjusts_on_lights_and_optionally_switches_on_off_lights(self):
         lights = ["light.group", "light.dim", "light.off", "light.off_no_attribute",
                   "light.unknown_brightness", "light.unavailable"]
-        members = self.render(self.arrival_variables["light_members"], light_entities=lights)
+        members = self.selected(lights=lights)
         for enabled, brightness, expected in (
             (False, 70, ["light.bright", "light.at_limit", "light.dim"]),
             (True, 70, ["light.bright", "light.at_limit", "light.dim",
@@ -160,7 +187,7 @@ class OccupancyLighting(unittest.TestCase):
         ):
             with self.subTest(enabled=enabled, brightness=brightness):
                 self.assertEqual(self.render(self.arrival_variables["lights_on_arrival"],
-                                 light_members=members, selected_brightness=brightness,
+                                 selected_light_ids=members, selected_brightness=brightness,
                                  allow_turn_on=enabled), expected)
         self.assertEqual(self.arrival[-1]["target"], {"entity_id": "{{ lights_on_arrival }}"})
         self.assertEqual(self.arrival[-1]["data"], "{{ brightness_data }}")
@@ -169,11 +196,24 @@ class OccupancyLighting(unittest.TestCase):
         lights = ["light.group", "light.dim", "light.off", "light.off_no_attribute",
                   "light.unknown_brightness", "light.unavailable"]
         self.assertEqual(self.render(self.vacancy_variables["lights_to_dim"],
-                         light_entities=lights, selected_brightness=20), ["light.bright"])
+                         selected_light_ids=self.selected(lights=lights), selected_brightness=20), ["light.bright"])
         gate = self.vacancy["conditions"][-1]["value_template"]
         self.assertFalse(self.render(gate, selected_brightness=0))
         self.assertTrue(self.render(gate, selected_brightness=20))
         self.assertEqual(self.vacancy["sequence"][-1]["data"], "{{ brightness_data }}")
+
+    def test_exclusion_is_shared_across_arrival_dimming_and_shutoff(self):
+        selected = self.selected(areas=["kitchen"], excluded=["light.bright", "light.off"])
+        self.assertEqual(selected, ["light.dim"])
+        self.assertEqual(self.render(self.arrival_variables["lights_on_arrival"],
+                         selected_light_ids=selected, selected_brightness=70,
+                         allow_turn_on=True), ["light.dim"])
+        self.assertEqual(self.render(self.vacancy_variables["lights_to_dim"],
+                         selected_light_ids=selected, selected_brightness=1), ["light.dim"])
+        self.assertEqual(self.render(self.vacancy_variables["lights_to_dim"],
+                         selected_light_ids=selected, selected_brightness=20), [])
+        self.assertEqual(self.shutoff["sequence"][-1]["target"],
+                         {"entity_id": "{{ selected_light_ids }}"})
 
     def test_shutoff_switch_uses_same_list_and_preserves_independent_delays(self):
         triggers = {item["id"]: item for item in self.config["triggers"]}
@@ -182,11 +222,11 @@ class OccupancyLighting(unittest.TestCase):
         self.assertEqual(triggers["exhaust_off"]["for"], "exhaust_delay")
         sequence = self.shutoff["sequence"]
         gate = sequence[0]["value_template"]
-        self.assertFalse(self.render(gate, light_off_enabled=False, light_entities=["light.off"]))
-        self.assertFalse(self.render(gate, light_off_enabled=True, light_entities=[]))
-        self.assertTrue(self.render(gate, light_off_enabled=True, light_entities=["light.off"]))
+        self.assertFalse(self.render(gate, light_off_enabled=False, selected_light_ids=["light.off"]))
+        self.assertFalse(self.render(gate, light_off_enabled=True, selected_light_ids=[]))
+        self.assertTrue(self.render(gate, light_off_enabled=True, selected_light_ids=["light.off"]))
         self.assertEqual(sequence[-1]["action"], "light.turn_off")
-        self.assertEqual(sequence[-1]["target"], {"entity_id": "light_entities"})
+        self.assertEqual(sequence[-1]["target"], {"entity_id": "{{ selected_light_ids }}"})
 
 
 if __name__ == "__main__":

@@ -20,21 +20,30 @@ blueprint:
               device_class:
                 - occupancy
                 - presence
+    illuminance_sensor:
+      name: "Illuminance sensor"
+      description: "Optional. Used for automatic turn-on and brightness in both states."
+      default: ""
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+              device_class: illuminance
+    light_entities:
+      name: "Lights"
+      description: >-
+        Select once for both occupied and vacant lighting. Select individual dimmable
+        lights or groups that Home Assistant can expand into individual members.
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: light
     vacancy_dimming:
       name: "Lighting when vacant"
       collapsed: true
       input:
-        light_entities:
-          name: "Lights"
-          description: >-
-            Select once for both occupied and vacant lighting. Select individual dimmable
-            lights or groups that Home Assistant can expand into individual members.
-          default: []
-          selector:
-            entity:
-              multiple: true
-              filter:
-                - domain: light
         vacancy_brightness_pct:
           name: "Vacancy brightness"
           description: >-
@@ -101,15 +110,6 @@ blueprint:
           default: false
           selector:
             boolean: {}
-        illuminance_sensor:
-          name: "Illuminance sensor"
-          description: "Optional. Used for automatic turn-on and brightness in both states."
-          default: ""
-          selector:
-            entity:
-              filter:
-                - domain: sensor
-                  device_class: illuminance
         illuminance_threshold:
           name: "Maximum illuminance for turning on lights"
           description: >-

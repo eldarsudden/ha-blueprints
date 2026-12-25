@@ -78,10 +78,13 @@ class OccupancyLighting(unittest.TestCase):
 
     def test_single_light_list_two_lighting_sections(self):
         inputs = self.config["blueprint"]["input"]
-        self.assertEqual(set(inputs), {"occupancy_sensor", "vacancy_dimming", "presence_lighting", "exhaust"})
+        self.assertEqual(list(inputs), ["occupancy_sensor", "illuminance_sensor", "light_entities",
+                                        "vacancy_dimming", "presence_lighting", "exhaust"])
         vacant = inputs["vacancy_dimming"]["input"]
         occupied = inputs["presence_lighting"]["input"]
-        self.assertIn("light_entities", vacant)
+        self.assertIn("light_entities", inputs)
+        self.assertNotIn("light_entities", vacant)
+        self.assertNotIn("illuminance_sensor", occupied)
         self.assertNotIn("light_entities", occupied)
         self.assertNotIn("light_target", inputs)
         self.assertEqual(vacant["vacancy_brightness_pct"]["default"], 20)

@@ -2,11 +2,11 @@
 
 [Import the blueprint](https://github.com/eldarsudden/ha-blueprints/blob/master/occupancy-auto-off.yaml).
 
-Select the zone's occupancy sensor, then configure the two lighting sections.
+Select the zone's occupancy sensor, optional illuminance sensor and shared light
+list, then configure the two lighting sections.
 
 ## Lighting when vacant
 
-- **Lights:** select the lights once for both states.
 - **Vacancy brightness:** e.g. 20%.
 - **Turn off lights after delay:** leave disabled for dimming without shutoff.
   Enable to switch off the same lights after the configured vacancy delay.
@@ -22,7 +22,7 @@ zone before the delay ends cancels the pending shutoff.
 - **Turn on lights that are off:** enable if the same lights should also turn on
   as you enter. Disable to adjust only lights that are already on.
 - **Brightness transition (both states):** e.g. 2 seconds.
-- **Illuminance sensor and maximum illuminance:** optional; only prevent
+- **Maximum illuminance:** optional; only prevents
   automatic turn-on of off lights. Already-on lights can still adjust.
 - **Brightness by illuminance (both states):** optional shared table.
 

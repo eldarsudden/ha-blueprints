@@ -1,4 +1,4 @@
-"""Regression checks for vacancy dimming and daylight gating."""
+"""Regression checks for the two-section occupancy lighting blueprint."""
 
 from ast import literal_eval
 from math import isfinite
@@ -34,17 +34,14 @@ def is_number(value):
 class OccupancyLighting(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        config = yaml.load(BLUEPRINT.read_text(), Loader=BlueprintLoader)
-        cls.level_template = config["variables"]["selected_brightness"]
-        branch = config["actions"][0]
+        cls.config = yaml.load(BLUEPRINT.read_text(), Loader=BlueprintLoader)
+        cls.variables = cls.config["variables"]
+        branch = cls.config["actions"][0]
         cls.arrival = branch["choose"][0]["sequence"]
-        cls.restore_condition = cls.arrival[0]["if"][0]["value_template"]
-        cls.restore_variables = cls.arrival[0]["then"][0]["variables"]
-        cls.arrival_target = cls.arrival[1]["variables"]["arrival_target"]
-        cls.turn_on_condition = cls.arrival[2]["if"][0]["value_template"]
-        cls.daylight_check = cls.arrival[2]["if"][-1]["value_template"]
-        cls.config = config
-        cls.vacancy_variables = branch["default"][-1]["choose"][0]["sequence"][0]["variables"]
+        cls.arrival_variables = cls.arrival[0]["variables"]
+        cls.vacancy = branch["default"][-1]["choose"][0]
+        cls.vacancy_variables = cls.vacancy["sequence"][0]["variables"]
+        cls.shutoff = branch["default"][-1]["choose"][1]["sequence"][0]["parallel"][0]
 
     def setUp(self):
         self.lights = {
@@ -53,18 +50,15 @@ class OccupancyLighting(unittest.TestCase):
                 light("bright", "on", brightness=200),
                 light("at_limit", "on", brightness=51),
                 light("dim", "on", brightness=20),
-                light("off", "off", brightness=200),
+                light("off", "off", brightness=0),
+                light("off_no_attribute", "off"),
                 light("unknown_brightness", "on"),
                 light("unavailable", "unavailable", brightness=200),
                 light("group", "on", entity_id=["light.bright", "light.at_limit"]),
             )
         }
         self.env = Environment(undefined=StrictUndefined)
-        self.env.globals.update(
-            states=SimpleNamespace(light=list(self.lights.values())),
-            expand=self.expand,
-        )
-        self.env.globals["is_number"] = is_number
+        self.env.globals.update(expand=self.expand, is_number=is_number)
 
     def expand(self, ids):
         if isinstance(ids, str):
@@ -82,162 +76,115 @@ class OccupancyLighting(unittest.TestCase):
     def render(self, template, **values):
         return literal_eval(self.env.from_string(template).render(**values).strip())
 
-    def vacancy(self, dim_lights):
-        values = {
-            "vacancy_dim_lights": dim_lights,
-            "vacancy_brightness_pct": 20,
-        }
-        for name, template in self.vacancy_variables.items():
-            values[name] = self.render(template, **values)
-        return values
+    def test_single_light_list_two_lighting_sections(self):
+        inputs = self.config["blueprint"]["input"]
+        self.assertEqual(set(inputs), {"occupancy_sensor", "vacancy_dimming", "presence_lighting", "exhaust"})
+        vacant = inputs["vacancy_dimming"]["input"]
+        occupied = inputs["presence_lighting"]["input"]
+        self.assertIn("light_entities", vacant)
+        self.assertNotIn("light_entities", occupied)
+        self.assertNotIn("light_target", inputs)
+        self.assertEqual(vacant["vacancy_brightness_pct"]["default"], 20)
+        self.assertFalse(vacant["light_off_enabled"]["default"])
+        self.assertEqual(occupied["presence_brightness_pct"]["default"], 70)
+        self.assertFalse(occupied["presence_light_enabled"]["default"])
+        self.assertEqual(occupied["brightness_transition"]["default"], 2)
 
-    def test_lux_levels_by_occupancy_and_inclusive_boundary(self):
-        for event, lux, expected in (
-            ("presence_on", "0", 70), ("presence_on", "49.9", 70),
-            ("presence_on", "50", 40), ("light_off", "50", 10),
-            ("light_off", "49", None), ("light_off", "unavailable", None),
-            ("presence_on", "-1", None),
-        ):
-            with self.subTest(event=event, lux=lux):
-                self.env.globals["states"] = lambda entity_id: lux
-                self.assertEqual(self.render(
-                    self.level_template, trigger=SimpleNamespace(id=event),
-                    illuminance_sensor="sensor.room_lux", brightness_lux_levels=[],
-                    presence_lux_levels=[dict(min_lux=50, brightness=40),
-                                         dict(min_lux=0, brightness=70)],
-                    vacancy_lux_levels=[dict(min_lux=50, brightness=10)],
-                ), expected)
-
-    def test_shared_table_uses_separate_columns_and_skips_blank_values(self):
+    def test_shared_illuminance_table_and_inclusive_boundaries(self):
         rows = [
             dict(min_lux=50, occupied_brightness=50, vacant_brightness=10),
             dict(min_lux=0, occupied_brightness=80, vacant_brightness=25),
             dict(min_lux=20, occupied_brightness=65),
             dict(min_lux=30, vacant_brightness=15, occupied_brightness=None),
+            dict(min_lux=100, occupied_brightness=0, vacant_brightness=0),
         ]
         for event, lux, expected in (
-            ("presence_on", "0", 80), ("presence_on", "30", 65),
-            ("presence_on", "50", 50), ("vacancy_dim", "29", 25),
-            ("vacancy_dim", "30", 15), ("vacancy_dim", "50", 10),
-            ("presence_on", "unavailable", None), ("vacancy_dim", "-1", None),
+            ("presence_on", "0", 80), ("presence_on", "19.9", 80),
+            ("presence_on", "30", 65), ("presence_on", "50", 50),
+            ("vacancy_dim", "29", 25), ("vacancy_dim", "30", 15),
+            ("vacancy_dim", "50", 10), ("presence_on", "100", 0),
+            ("vacancy_dim", "100", 0), ("presence_on", "unavailable", 70),
+            ("vacancy_dim", "-1", 20), ("vacancy_dim", None, 20),
         ):
             with self.subTest(event=event, lux=lux):
-                self.env.globals["states"] = lambda entity_id: lux
                 self.assertEqual(self.render(
-                    self.level_template, trigger=SimpleNamespace(id=event),
-                    illuminance_sensor="sensor.room_lux", brightness_lux_levels=rows,
-                    presence_lux_levels=[dict(min_lux=0, brightness=99)],
-                    vacancy_lux_levels=[dict(min_lux=0, brightness=99)],
+                    self.variables["selected_brightness"], trigger=SimpleNamespace(id=event),
+                    illuminance_reading=lux, brightness_lux_levels=rows,
+                    presence_base_pct=70, vacancy_base_pct=20,
                 ), expected)
 
-    def test_fixed_levels_and_transitions(self):
-        templates = self.config["variables"]
-        for selected, fixed, transition, expected_arrival, expected_vacancy in (
-            (None, 0, 0, {}, {"brightness_pct": 20}),
-            (None, 70, 2.5, {"brightness_pct": 70, "transition": 2.5},
-             {"brightness_pct": 20, "transition": 2.5}),
-            (40, 70, 2, {"brightness_pct": 40, "transition": 2},
-             {"brightness_pct": 40, "transition": 2}),
+    def test_fixed_levels_and_smooth_transition(self):
+        for event, brightness, transition, expected in (
+            ("presence_on", 70, 2, {"brightness_pct": 70, "transition": 2}),
+            ("vacancy_dim", 20, 2, {"brightness_pct": 20, "transition": 2}),
+            ("presence_on", 0, 0, {}),
+            ("vacancy_dim", 15, 0, {"brightness_pct": 15}),
         ):
-            with self.subTest(selected=selected, fixed=fixed, transition=transition):
-                occupied = self.render(templates["occupied_brightness_pct"],
-                                       selected_brightness=selected, presence_base_pct=fixed)
-                vacant = self.render(templates["vacancy_brightness_pct"],
-                                     selected_brightness=selected, vacancy_base_pct=20)
-                self.assertEqual(self.render(templates["presence_light_data"],
-                                 occupied_brightness_pct=occupied,
-                                 brightness_transition=transition), expected_arrival)
-                self.assertEqual(self.render(templates["vacancy_light_data"],
-                                 vacancy_brightness_pct=vacant,
-                                 brightness_transition=transition), expected_vacancy)
-
-    def test_restoring_already_on_lights_is_independent_of_turn_on(self):
-        self.assertTrue(self.render(self.restore_condition, restore_dimmed_lights=True,
-                                    occupied_brightness_pct=70))
-        self.assertFalse(self.render(self.restore_condition, restore_dimmed_lights=False,
-                                     occupied_brightness_pct=70))
-        self.assertFalse(self.render(self.restore_condition, restore_dimmed_lights=True,
-                                     occupied_brightness_pct=None))
-        self.assertFalse(self.render(self.turn_on_condition, arrival_target={}))
-        self.env.globals["states"] = lambda entity_id: "500"
-        self.assertFalse(self.render(self.daylight_check, illuminance_sensor="sensor.room_lux",
-                                     illuminance_threshold=100))
-        self.assertEqual(self.render(self.restore_variables["lights_to_restore"],
-                         vacancy_dim_lights=["light.group", "light.dim", "light.off",
-                                             "light.unavailable", "light.unknown_brightness"]),
-                         ["light.bright", "light.at_limit", "light.dim"])
-        call = self.arrival[0]["then"][1]["then"][0]
-        self.assertEqual(call["target"], {"entity_id": "{{ lights_to_restore }}"})
-        self.assertEqual(call["data"], "{{ presence_light_data }}")
-
-    def test_off_light_switch_reuses_dimming_lights_or_explicit_target(self):
-        for enabled, restore, explicit, lights, expected in (
-            (False, True, {}, ["light.off"], {}),
-            (False, True, {"entity_id": ["light.off"]}, ["light.off"], {}),
-            (True, True, {}, ["light.off", "light.group", "light.unavailable"],
-             {"entity_id": ["light.off"]}),
-            (True, True, {}, ["light.group", "light.unavailable"], {}),
-            (True, False, {}, ["light.off"], {}),
-            (True, True, {"area_id": ["kitchen"]}, ["light.off"], {"area_id": ["kitchen"]}),
-            (True, False, {"entity_id": ["light.off"]}, [], {"entity_id": ["light.off"]}),
-        ):
-            with self.subTest(enabled=enabled, restore=restore, explicit=explicit, lights=lights):
-                target = self.render(self.arrival_target, presence_light_enabled=enabled,
-                                     restore_dimmed_lights=restore, presence_light_target=explicit,
-                                     vacancy_dim_lights=lights)
-                self.assertEqual(target, expected)
-                self.assertEqual(self.render(self.turn_on_condition, arrival_target=target),
-                                 bool(expected))
-        turn_on = self.arrival[2]["then"][0]
-        self.assertEqual(turn_on["target"], "{{ arrival_target }}")
-        self.assertEqual(turn_on["data"], "{{ presence_light_data }}")
-
-    def test_shared_table_defaults_and_legacy_inputs_preserved(self):
-        sections = self.config["blueprint"]["input"]
-        settings = sections["brightness_settings"]["input"]
-        self.assertEqual(settings["brightness_lux_levels"]["default"], [])
-        self.assertEqual(settings["presence_brightness_pct"]["default"], 0)
-        self.assertEqual(settings["vacancy_brightness_pct"]["default"], 20)
-        self.assertEqual(settings["brightness_transition"]["default"], 0)
-        self.assertFalse(sections["presence_lighting"]["input"]["restore_dimmed_lights"]["default"])
-        legacy = sections["legacy_brightness_settings"]
-        self.assertTrue(legacy["collapsed"])
-        self.assertEqual(set(legacy["input"]), {"presence_lux_levels", "vacancy_lux_levels"})
-        for value in legacy["input"].values():
-            self.assertEqual(value["default"], [])
-            self.assertEqual(set(value["selector"]["object"]["fields"]), {"min_lux", "brightness"})
-
-    def test_arrival_lighting_without_an_illuminance_sensor(self):
-        self.assertTrue(self.render(
-            self.daylight_check, illuminance_sensor="", illuminance_threshold=100
-        ))
-
-    def test_arrival_lighting_checks_valid_lux_below_threshold(self):
-        for reading, expected in (
-            ("0", True), ("99.5", True), ("100", False), ("101", False),
-            ("unknown", False), ("unavailable", False), ("-1", False), ("nan", False),
-        ):
-            with self.subTest(reading=reading):
-                self.env.globals["states"] = lambda entity_id: reading
+            with self.subTest(event=event, brightness=brightness):
                 actual = self.render(
-                    self.daylight_check,
-                    illuminance_sensor="sensor.room_lux",
-                    illuminance_threshold=100,
+                    self.variables["selected_brightness"], trigger=SimpleNamespace(id=event),
+                    illuminance_reading=10, brightness_lux_levels=[],
+                    presence_base_pct=brightness, vacancy_base_pct=brightness,
                 )
-                self.assertEqual(actual, expected)
+                self.assertEqual(actual, brightness)
+                self.assertEqual(self.render(self.variables["brightness_data"],
+                                 selected_brightness=actual,
+                                 brightness_transition=transition), expected)
 
-    def test_dimming_only_lowers_lights_already_on(self):
-        values = self.vacancy([
-            "light.group", "light.dim", "light.off",
-            "light.unknown_brightness", "light.unavailable",
-        ])
-        self.assertEqual(values["lights_to_dim"], ["light.bright"])
+    def test_turn_on_requires_enabled_and_valid_lux_below_threshold(self):
+        for sensor, lux, enabled, expected in (
+            ("", None, True, True), ("", None, False, False),
+            ("sensor.lux", "0", True, True), ("sensor.lux", "99.9", True, True),
+            ("sensor.lux", "100", True, False), ("sensor.lux", "500", True, False),
+            ("sensor.lux", "unknown", True, False), ("sensor.lux", "-1", True, False),
+            ("sensor.lux", "nan", True, False), ("sensor.lux", "10", False, False),
+        ):
+            with self.subTest(sensor=sensor, lux=lux, enabled=enabled):
+                self.assertEqual(self.render(self.arrival_variables["allow_turn_on"],
+                                 presence_light_enabled=enabled, illuminance_sensor=sensor,
+                                 illuminance_reading=lux, illuminance_threshold=100), expected)
 
-    def test_dimming_and_shutoff_have_separate_triggers(self):
+    def test_arrival_adjusts_on_lights_and_optionally_switches_on_off_lights(self):
+        lights = ["light.group", "light.dim", "light.off", "light.off_no_attribute",
+                  "light.unknown_brightness", "light.unavailable"]
+        members = self.render(self.arrival_variables["light_members"], light_entities=lights)
+        for enabled, brightness, expected in (
+            (False, 70, ["light.bright", "light.at_limit", "light.dim"]),
+            (True, 70, ["light.bright", "light.at_limit", "light.dim",
+                        "light.off", "light.off_no_attribute"]),
+            (False, 0, []),
+            (True, 0, ["light.off", "light.off_no_attribute"]),
+        ):
+            with self.subTest(enabled=enabled, brightness=brightness):
+                self.assertEqual(self.render(self.arrival_variables["lights_on_arrival"],
+                                 light_members=members, selected_brightness=brightness,
+                                 allow_turn_on=enabled), expected)
+        self.assertEqual(self.arrival[-1]["target"], {"entity_id": "{{ lights_on_arrival }}"})
+        self.assertEqual(self.arrival[-1]["data"], "{{ brightness_data }}")
+
+    def test_vacancy_dimming_only_lowers_on_lights(self):
+        lights = ["light.group", "light.dim", "light.off", "light.off_no_attribute",
+                  "light.unknown_brightness", "light.unavailable"]
+        self.assertEqual(self.render(self.vacancy_variables["lights_to_dim"],
+                         light_entities=lights, selected_brightness=20), ["light.bright"])
+        gate = self.vacancy["conditions"][-1]["value_template"]
+        self.assertFalse(self.render(gate, selected_brightness=0))
+        self.assertTrue(self.render(gate, selected_brightness=20))
+        self.assertEqual(self.vacancy["sequence"][-1]["data"], "{{ brightness_data }}")
+
+    def test_shutoff_switch_uses_same_list_and_preserves_independent_delays(self):
         triggers = {item["id"]: item for item in self.config["triggers"]}
         self.assertNotIn("for", triggers["vacancy_dim"])
         self.assertEqual(triggers["light_off"]["for"], "light_delay")
-        branches = self.config["actions"][0]["default"][-1]["choose"]
-        shutoff = next(b for b in branches if b["conditions"][0]["id"] == "light_off")
-        action = shutoff["sequence"][0]["parallel"][0]["sequence"][-1]
-        self.assertEqual(action, {"action": "light.turn_off", "target": "light_target"})
+        self.assertEqual(triggers["exhaust_off"]["for"], "exhaust_delay")
+        sequence = self.shutoff["sequence"]
+        gate = sequence[0]["value_template"]
+        self.assertFalse(self.render(gate, light_off_enabled=False, light_entities=["light.off"]))
+        self.assertFalse(self.render(gate, light_off_enabled=True, light_entities=[]))
+        self.assertTrue(self.render(gate, light_off_enabled=True, light_entities=["light.off"]))
+        self.assertEqual(sequence[-1]["action"], "light.turn_off")
+        self.assertEqual(sequence[-1]["target"], {"entity_id": "light_entities"})
+
+
+if __name__ == "__main__":
+    unittest.main()

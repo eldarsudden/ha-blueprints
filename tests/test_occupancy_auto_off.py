@@ -40,8 +40,9 @@ class OccupancyLighting(unittest.TestCase):
         cls.arrival = branch["choose"][0]["sequence"]
         cls.restore_condition = cls.arrival[0]["if"][0]["value_template"]
         cls.restore_variables = cls.arrival[0]["then"][0]["variables"]
-        cls.turn_on_condition = cls.arrival[1]["if"][0]["value_template"]
-        cls.daylight_check = cls.arrival[1]["if"][-1]["value_template"]
+        cls.arrival_target = cls.arrival[1]["variables"]["arrival_target"]
+        cls.turn_on_condition = cls.arrival[2]["if"][0]["value_template"]
+        cls.daylight_check = cls.arrival[2]["if"][-1]["value_template"]
         cls.config = config
         cls.vacancy_variables = branch["default"][-1]["choose"][0]["sequence"][0]["variables"]
 
@@ -157,8 +158,7 @@ class OccupancyLighting(unittest.TestCase):
                                      occupied_brightness_pct=70))
         self.assertFalse(self.render(self.restore_condition, restore_dimmed_lights=True,
                                      occupied_brightness_pct=None))
-        self.assertFalse(self.render(self.turn_on_condition, presence_light_enabled=False,
-                                     presence_light_target={"entity_id": ["light.off"]}))
+        self.assertFalse(self.render(self.turn_on_condition, arrival_target={}))
         self.env.globals["states"] = lambda entity_id: "500"
         self.assertFalse(self.render(self.daylight_check, illuminance_sensor="sensor.room_lux",
                                      illuminance_threshold=100))
@@ -169,6 +169,28 @@ class OccupancyLighting(unittest.TestCase):
         call = self.arrival[0]["then"][1]["then"][0]
         self.assertEqual(call["target"], {"entity_id": "{{ lights_to_restore }}"})
         self.assertEqual(call["data"], "{{ presence_light_data }}")
+
+    def test_off_light_switch_reuses_dimming_lights_or_explicit_target(self):
+        for enabled, restore, explicit, lights, expected in (
+            (False, True, {}, ["light.off"], {}),
+            (False, True, {"entity_id": ["light.off"]}, ["light.off"], {}),
+            (True, True, {}, ["light.off", "light.group", "light.unavailable"],
+             {"entity_id": ["light.off"]}),
+            (True, True, {}, ["light.group", "light.unavailable"], {}),
+            (True, False, {}, ["light.off"], {}),
+            (True, True, {"area_id": ["kitchen"]}, ["light.off"], {"area_id": ["kitchen"]}),
+            (True, False, {"entity_id": ["light.off"]}, [], {"entity_id": ["light.off"]}),
+        ):
+            with self.subTest(enabled=enabled, restore=restore, explicit=explicit, lights=lights):
+                target = self.render(self.arrival_target, presence_light_enabled=enabled,
+                                     restore_dimmed_lights=restore, presence_light_target=explicit,
+                                     vacancy_dim_lights=lights)
+                self.assertEqual(target, expected)
+                self.assertEqual(self.render(self.turn_on_condition, arrival_target=target),
+                                 bool(expected))
+        turn_on = self.arrival[2]["then"][0]
+        self.assertEqual(turn_on["target"], "{{ arrival_target }}")
+        self.assertEqual(turn_on["data"], "{{ presence_light_data }}")
 
     def test_shared_table_defaults_and_legacy_inputs_preserved(self):
         sections = self.config["blueprint"]["input"]

@@ -93,12 +93,19 @@ blueprint:
           selector:
             boolean: {}
         presence_light_enabled:
-          name: "Turn on lights when occupied"
+          name: "Turn on lights that are off"
+          description: >-
+            Allow automatic turn-on when the area becomes occupied and is dark enough.
+            Disable to adjust only lights that are already on. When restoring brightness,
+            leave the optional turn-on target empty to reuse the vacancy dimming lights.
           default: false
           selector:
             boolean: {}
         presence_light_target:
-          name: "Lights to turn on"
+          name: "Lights to turn on (optional)"
+          description: >-
+            Choose a separate turn-on target, or leave empty when restoring brightness to use
+            the off members of the vacancy dimming lights.
           default: {}
           selector:
             target:
@@ -353,9 +360,23 @@ actions:
                     target:
                       entity_id: "{{ lights_to_restore }}"
                     data: "{{ presence_light_data }}"
+          - variables:
+              arrival_target: >-
+                {% if not presence_light_enabled %}
+                  {{ {} }}
+                {% elif presence_light_target %}
+                  {{ presence_light_target }}
+                {% elif restore_dimmed_lights %}
+                  {% set off_lights = expand(vacancy_dim_lights)
+                     | selectattr('domain', 'eq', 'light') | selectattr('state', 'eq', 'off')
+                     | map(attribute='entity_id') | list %}
+                  {{ dict(entity_id=off_lights) if off_lights else {} }}
+                {% else %}
+                  {{ {} }}
+                {% endif %}
           - if:
               - condition: template
-                value_template: "{{ presence_light_enabled and presence_light_target | length > 0 }}"
+                value_template: "{{ arrival_target | length > 0 }}"
               - condition: state
                 entity_id: !input occupancy_sensor
                 state: "on"
@@ -367,7 +388,7 @@ actions:
                      < illuminance_threshold) }}
             then:
               - action: light.turn_on
-                target: !input presence_light_target
+                target: "{{ arrival_target }}"
                 data: "{{ presence_light_data }}"
     default:
       - condition: state

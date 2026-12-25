@@ -12,8 +12,11 @@ Select the zone's occupancy sensor and configure:
 - **Brightness and transitions → Vacancy brightness:** e.g. 20%.
 - **Brightness and transitions → Brightness transition:** e.g. 2 seconds.
 
-Leave **Turn on lights when occupied** disabled if the automation should not turn
-on lights that are off. Leave **Lights to turn off when vacant** empty if the
+**Turn on lights that are off** controls whether the automation can turn on
+lights that are currently off. It is disabled by default. When enabled with
+restoration enabled, leave the optional turn-on target empty to reuse the vacancy
+dimming lights, or select a separate target. Automatic turn-on still respects
+the maximum illuminance threshold. Leave **Lights to turn off when vacant** empty if the
 lights should remain dimmed indefinitely. Otherwise, they turn off after the
 configured vacancy delay, and returning before that cancels the pending shutoff.
 Restoring brightness on arrival is independent of the maximum illuminance for

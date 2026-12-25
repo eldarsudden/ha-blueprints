@@ -2,10 +2,12 @@ blueprint:
   name: "Lighting by Occupancy and Illuminance with Exhaust Fan Control"
   description: >-
     Optionally turn on selected lights when occupancy is detected and an optional illuminance
-    sensor reports a reading below the configured threshold. When the area becomes vacant, dim selected lights that are
-    already on. Turn off the shutoff targets after continuous vacancy. Set separate brightness
-    levels by illuminance for arrival and vacancy. Schedule exhaust fan shutoff
-    separately. A return to occupancy or a loss of occupancy readings cancels pending actions.
+    sensor reports a reading below the configured threshold. Dim selected lights on vacancy
+    and optionally restore their brightness on arrival without switching on lights that are off.
+    Use fixed brightness levels or one shared illuminance table, with an optional smooth
+    transition. Turn off the shutoff targets after continuous vacancy and schedule exhaust
+    fan shutoff separately. A return to occupancy or loss of occupancy readings cancels
+    pending actions.
   domain: automation
   source_url: https://github.com/eldarsudden/ha-blueprints/blob/master/occupancy-auto-off.yaml
   homeassistant:
@@ -78,6 +80,57 @@ blueprint:
               multiple: true
               filter:
                 - domain: light
+    presence_lighting:
+      name: "Lighting when occupied"
+      collapsed: true
+      input:
+        restore_dimmed_lights:
+          name: "Restore brightness when occupied"
+          description: >-
+            Set the lights selected for vacancy dimming to the occupied brightness on arrival,
+            even above the turn-on illuminance threshold. Only affects lights that are already on.
+          default: false
+          selector:
+            boolean: {}
+        presence_light_enabled:
+          name: "Turn on lights when occupied"
+          default: false
+          selector:
+            boolean: {}
+        presence_light_target:
+          name: "Lights to turn on"
+          default: {}
+          selector:
+            target:
+              entity:
+                domain: light
+        illuminance_threshold:
+          name: "Maximum illuminance for turning on lights"
+          default: 100
+          selector:
+            number:
+              min: 1
+              max: 100000
+              step: 1
+              unit_of_measurement: lx
+              mode: box
+    brightness_settings:
+      name: "Brightness and transitions"
+      collapsed: true
+      input:
+        presence_brightness_pct:
+          name: "Occupied brightness"
+          description: >-
+            Default arrival brightness if no illuminance level matches. At 0, automatic
+            turn-on uses the usual brightness and already-on lights are not adjusted.
+          default: 0
+          selector:
+            number:
+              min: 0
+              max: 100
+              step: 1
+              unit_of_measurement: "%"
+              mode: slider
         vacancy_brightness_pct:
           name: "Vacancy brightness"
           default: 20
@@ -88,8 +141,63 @@ blueprint:
               step: 1
               unit_of_measurement: "%"
               mode: slider
-        vacancy_lux_levels:
+        brightness_transition:
+          name: "Brightness transition"
+          description: >-
+            Fade up or down over this many seconds. At 0, keep the light's normal transition.
+            Smooth fading requires support from the light integration.
+          default: 0
+          selector:
+            number:
+              min: 0
+              max: 30
+              step: 0.5
+              unit_of_measurement: s
+              mode: slider
+        brightness_lux_levels:
           name: "Brightness by illuminance"
+          description: >-
+            Optional shared table. Each state uses its highest matching minimum lux with
+            a brightness set for that state. Leave a brightness blank to skip that threshold
+            for that state. If no threshold matches or the reading is invalid, use the fixed
+            brightness. A nonempty table replaces both legacy tables.
+          default: []
+          selector:
+            object:
+              multiple: true
+              fields:
+                min_lux:
+                  label: "Minimum illuminance"
+                  required: true
+                  selector:
+                    number:
+                      min: 0
+                      max: 100000
+                      mode: box
+                      unit_of_measurement: lx
+                occupied_brightness:
+                  label: "Occupied brightness"
+                  selector:
+                    number:
+                      min: 1
+                      max: 100
+                      unit_of_measurement: "%"
+                vacant_brightness:
+                  label: "Vacant brightness"
+                  selector:
+                    number:
+                      min: 1
+                      max: 100
+                      unit_of_measurement: "%"
+    legacy_brightness_settings:
+      name: "Legacy illuminance tables"
+      description: >-
+        Retained for existing automations. Use the shared table above for new configurations;
+        existing tables are used only while the shared table is empty.
+      collapsed: true
+      input:
+        vacancy_lux_levels:
+          name: "Legacy vacant brightness by illuminance"
           description: >-
             When the area becomes vacant, dim the selected lights using the highest minimum lux
             at or below the reading. With no match or valid reading, use Vacancy brightness.
@@ -115,34 +223,8 @@ blueprint:
                       min: 1
                       max: 100
                       unit_of_measurement: "%"
-    presence_lighting:
-      name: "Lighting when occupied"
-      collapsed: true
-      input:
-        presence_light_enabled:
-          name: "Turn on lights when occupied"
-          default: false
-          selector:
-            boolean: {}
-        presence_light_target:
-          name: "Lights to turn on"
-          default: {}
-          selector:
-            target:
-              entity:
-                domain: light
-        illuminance_threshold:
-          name: "Maximum illuminance for turning on lights"
-          default: 100
-          selector:
-            number:
-              min: 1
-              max: 100000
-              step: 1
-              unit_of_measurement: lx
-              mode: box
         presence_lux_levels:
-          name: "Brightness by illuminance"
+          name: "Legacy occupied brightness by illuminance"
           description: >-
             On arrival below the turn-on threshold, use the highest minimum lux at or below
             the reading. With no matching level, turn on using the usual brightness.
@@ -181,7 +263,12 @@ mode: parallel
 
 variables:
   start_after_recovery: !input start_after_recovery
+  presence_light_enabled: !input presence_light_enabled
   presence_light_target: !input presence_light_target
+  restore_dimmed_lights: !input restore_dimmed_lights
+  presence_base_pct: !input presence_brightness_pct
+  brightness_transition: !input brightness_transition
+  brightness_lux_levels: !input brightness_lux_levels
   illuminance_sensor: !input illuminance_sensor
   illuminance_threshold: !input illuminance_threshold
   light_target: !input light_target
@@ -190,20 +277,34 @@ variables:
   vacancy_lux_levels: !input vacancy_lux_levels
   presence_lux_levels: !input presence_lux_levels
   selected_brightness: >-
-    {% set levels = presence_lux_levels if trigger is defined and trigger.id == 'presence_on'
-       else vacancy_lux_levels %}
+    {% set occupied = trigger is defined and trigger.id == 'presence_on' %}
+    {% set field = ('occupied_brightness' if occupied else 'vacant_brightness')
+       if brightness_lux_levels else 'brightness' %}
+    {% set levels = brightness_lux_levels if brightness_lux_levels else
+       (presence_lux_levels if occupied else vacancy_lux_levels) %}
     {% set lux = states(illuminance_sensor) if illuminance_sensor and levels else none %}
-    {% set matches = levels | selectattr('min_lux', 'le', lux | float(-1))
+    {% set matches = levels | selectattr(field, 'defined') | selectattr(field, 'number')
+       | selectattr(field, 'ge', 1) | selectattr(field, 'le', 100)
+       | selectattr('min_lux', 'le', lux | float(-1))
        | sort(attribute='min_lux', reverse=true) | list if is_number(lux) else [] %}
-    {{ matches[0].brightness if matches else none }}
+    {{ matches[0][field] if matches else none }}
+  occupied_brightness_pct: >-
+    {{ selected_brightness if selected_brightness is number
+       else presence_base_pct if presence_base_pct > 0 else none }}
   vacancy_brightness_pct: "{{ selected_brightness if selected_brightness is number else vacancy_base_pct }}"
+  presence_light_data: >-
+    {% set data = dict(brightness_pct=occupied_brightness_pct)
+       if occupied_brightness_pct is number else {} %}
+    {{ dict(data, transition=brightness_transition) if brightness_transition > 0 else data }}
+  vacancy_light_data: >-
+    {% set data = dict(brightness_pct=vacancy_brightness_pct) %}
+    {{ dict(data, transition=brightness_transition) if brightness_transition > 0 else data }}
   exhaust_entities: !input exhaust_entities
 
 triggers:
   - trigger: state
     entity_id: !input occupancy_sensor
     to: "on"
-    enabled: !input presence_light_enabled
     id: presence_on
   - trigger: state
     entity_id: !input occupancy_sensor
@@ -229,18 +330,45 @@ actions:
           - condition: state
             entity_id: !input occupancy_sensor
             state: "on"
-          - condition: template
-            value_template: "{{ presence_light_target | length > 0 }}"
-          - condition: template
-            alias: "Check that the area is dark enough on arrival"
-            value_template: >-
-              {% set lux = states(illuminance_sensor) if illuminance_sensor else none %}
-              {{ not illuminance_sensor or (is_number(lux) and 0 <= lux | float
-                 < illuminance_threshold) }}
         sequence:
-          - action: light.turn_on
-            target: !input presence_light_target
-            data: "{{ dict(brightness_pct=selected_brightness) if selected_brightness is number else {} }}"
+          - if:
+              - condition: template
+                value_template: "{{ restore_dimmed_lights and occupied_brightness_pct is number }}"
+            then:
+              - variables:
+                  lights_to_restore: >-
+                    {{ expand(vacancy_dim_lights) | selectattr('domain', 'eq', 'light')
+                       | selectattr('state', 'eq', 'on')
+                       | selectattr('attributes.brightness', 'defined')
+                       | selectattr('attributes.brightness', 'number')
+                       | map(attribute='entity_id') | list }}
+              - if:
+                  - condition: template
+                    value_template: "{{ lights_to_restore | length > 0 }}"
+                  - condition: state
+                    entity_id: !input occupancy_sensor
+                    state: "on"
+                then:
+                  - action: light.turn_on
+                    target:
+                      entity_id: "{{ lights_to_restore }}"
+                    data: "{{ presence_light_data }}"
+          - if:
+              - condition: template
+                value_template: "{{ presence_light_enabled and presence_light_target | length > 0 }}"
+              - condition: state
+                entity_id: !input occupancy_sensor
+                state: "on"
+              - condition: template
+                alias: "Check that the area is dark enough on arrival"
+                value_template: >-
+                  {% set lux = states(illuminance_sensor) if illuminance_sensor else none %}
+                  {{ not illuminance_sensor or (is_number(lux) and 0 <= lux | float
+                     < illuminance_threshold) }}
+            then:
+              - action: light.turn_on
+                target: !input presence_light_target
+                data: "{{ presence_light_data }}"
     default:
       - condition: state
         entity_id: !input occupancy_sensor
@@ -272,8 +400,7 @@ actions:
               - action: light.turn_on
                 target:
                   entity_id: "{{ lights_to_dim }}"
-                data:
-                  brightness_pct: "{{ vacancy_brightness_pct }}"
+                data: "{{ vacancy_light_data }}"
           - conditions:
               - condition: trigger
                 id: light_off

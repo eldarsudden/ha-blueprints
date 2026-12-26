@@ -54,6 +54,41 @@ blueprint:
           step: 0.5
           unit_of_measurement: s
           mode: slider
+    brightness_lux_levels:
+      name: "Brightness by illuminance (both states)"
+      description: >-
+        Optional shared table. Each state uses its highest matching minimum lux with
+        a brightness set for that state. Leave a brightness blank to skip that threshold
+        for that state. If there is no match or valid reading, use the fixed brightness.
+        A brightness of 0 skips adjustment for that state.
+      default: []
+      selector:
+        object:
+          multiple: true
+          fields:
+            min_lux:
+              label: "Minimum illuminance"
+              required: true
+              selector:
+                number:
+                  min: 0
+                  max: 100000
+                  mode: box
+                  unit_of_measurement: lx
+            occupied_brightness:
+              label: "Occupied brightness"
+              selector:
+                number:
+                  min: 0
+                  max: 100
+                  unit_of_measurement: "%"
+            vacant_brightness:
+              label: "Vacant brightness"
+              selector:
+                number:
+                  min: 0
+                  max: 100
+                  unit_of_measurement: "%"
     vacancy_dimming:
       name: "Lighting when vacant"
       collapsed: true
@@ -150,41 +185,6 @@ blueprint:
               step: 1
               unit_of_measurement: lx
               mode: box
-        brightness_lux_levels:
-          name: "Brightness by illuminance (both states)"
-          description: >-
-            Optional shared table. Each state uses its highest matching minimum lux with
-            a brightness set for that state. Leave a brightness blank to skip that threshold
-            for that state. If there is no match or valid reading, use the fixed brightness.
-            A brightness of 0 skips adjustment for that state.
-          default: []
-          selector:
-            object:
-              multiple: true
-              fields:
-                min_lux:
-                  label: "Minimum illuminance"
-                  required: true
-                  selector:
-                    number:
-                      min: 0
-                      max: 100000
-                      mode: box
-                      unit_of_measurement: lx
-                occupied_brightness:
-                  label: "Occupied brightness"
-                  selector:
-                    number:
-                      min: 0
-                      max: 100
-                      unit_of_measurement: "%"
-                vacant_brightness:
-                  label: "Vacant brightness"
-                  selector:
-                    number:
-                      min: 0
-                      max: 100
-                      unit_of_measurement: "%"
     exhaust:
       name: "Exhaust fan"
       collapsed: true

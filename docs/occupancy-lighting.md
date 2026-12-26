@@ -10,7 +10,21 @@ resolved each time the automation runs. If an opaque group controls an excluded
 member, exclude the group as well and select its individual members instead.
 
 Set **Brightness transition (both states)** for both occupied and vacant
-lighting. The default is 2 seconds. Then configure the two lighting sections.
+lighting. The default is 2 seconds.
+
+Use **Brightness by illuminance (both states)** to set an optional shared table.
+
+| Minimum illuminance | Occupied brightness | Vacant brightness |
+| --- | --- | --- |
+| 0 lx | 70% | 20% |
+| 50 lx | 50% | 10% |
+
+Each state uses the highest threshold at or below the reading that has a value
+for that state. Leave either brightness blank if a threshold only applies to
+the other state. When no level matches or the sensor reading is invalid, use the
+fixed occupied or vacancy brightness. A brightness of 0 skips brightness
+adjustment; if turn-on is enabled, off lights use their usual brightness.
+Smooth transitions depend on the light integration.
 
 ## Lighting when vacant
 
@@ -32,21 +46,6 @@ zone before the delay ends cancels the pending shutoff.
   as you enter. Disable to adjust only lights that are already on.
 - **Maximum illuminance:** optional; only prevents
   automatic turn-on of off lights. Already-on lights can still adjust.
-- **Brightness by illuminance (both states):** optional shared table.
-
-Example:
-
-| Minimum illuminance | Occupied brightness | Vacant brightness |
-| --- | --- | --- |
-| 0 lx | 70% | 20% |
-| 50 lx | 50% | 10% |
-
-Each state uses the highest threshold at or below the reading that has a value
-for that state. Leave either brightness blank if a threshold only applies to
-the other state. When no level matches or the sensor reading is invalid, use the
-fixed occupied or vacancy brightness. A brightness of 0 skips brightness
-adjustment; if turn-on is enabled, off lights use their usual brightness.
-Smooth transitions depend on the light integration.
 
 ## Updating an existing automation
 

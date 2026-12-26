@@ -132,7 +132,7 @@ class OccupancyLighting(unittest.TestCase):
     def test_single_target_two_lighting_sections(self):
         inputs = self.config["blueprint"]["input"]
         self.assertEqual(list(inputs), ["occupancy_sensor", "illuminance_sensor", "lighting_target",
-                                        "brightness_transition", "vacancy_dimming",
+                                        "brightness_transition", "brightness_lux_levels", "vacancy_dimming",
                                         "presence_lighting", "exhaust"])
         self.assertEqual(inputs["lighting_target"]["selector"],
                          {"target": {"entity": {"domain": "light"}}})

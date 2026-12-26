@@ -9,11 +9,14 @@ brightness changes, automatic turn-on and delayed shutoff. Area membership is
 resolved each time the automation runs. If an opaque group controls an excluded
 member, exclude the group as well and select its individual members instead.
 
-Then configure the two lighting sections.
+Set **Brightness transition (both states)** for both occupied and vacant
+lighting. The default is 2 seconds. Then configure the two lighting sections.
 
 ## Lighting when vacant
 
 - **Vacancy brightness:** e.g. 20%.
+- **Vacancy confirmation before dimming** defaults to 1 second so brief sensor
+  changes do not start a fade. Set it to 0 for immediate dimming.
 - **Turn off lights after delay:** leave disabled for dimming without shutoff.
   Enable to switch off the same lights after the configured vacancy delay.
 - **Vacancy delay:** sets the wait before shutoff and additional actions.
@@ -27,7 +30,6 @@ zone before the delay ends cancels the pending shutoff.
 - **Occupied brightness:** e.g. 70%.
 - **Turn on lights that are off:** enable if the same lights should also turn on
   as you enter. Disable to adjust only lights that are already on.
-- **Brightness transition (both states):** e.g. 2 seconds.
 - **Maximum illuminance:** optional; only prevents
   automatic turn-on of off lights. Already-on lights can still adjust.
 - **Brightness by illuminance (both states):** optional shared table.

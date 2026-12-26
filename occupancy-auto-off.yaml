@@ -41,6 +41,19 @@ blueprint:
         target:
           entity:
             domain: light
+    brightness_transition:
+      name: "Brightness transition (both states)"
+      description: >-
+        Fade up or down over this many seconds. At 0, keep the light's normal transition.
+        Smooth fading requires support from the light integration.
+      default: 2
+      selector:
+        number:
+          min: 0
+          max: 30
+          step: 0.5
+          unit_of_measurement: s
+          mode: slider
     vacancy_dimming:
       name: "Lighting when vacant"
       collapsed: true
@@ -48,7 +61,7 @@ blueprint:
         vacancy_brightness_pct:
           name: "Vacancy brightness"
           description: >-
-            Immediately dim lights that are already on and brighter than this level.
+            Dim lights that are already on and brighter than this level after confirming vacancy.
             At 0, skip dimming; use the shutoff switch below to turn lights off.
           default: 20
           selector:
@@ -58,6 +71,19 @@ blueprint:
               step: 1
               unit_of_measurement: "%"
               mode: slider
+        vacancy_dimming_delay:
+          name: "Vacancy confirmation before dimming"
+          description: >-
+            Wait for the sensor to stay clear this long before dimming. This avoids starting
+            a fade when the sensor briefly clears. Set to 0 to dim immediately.
+          default: 1
+          selector:
+            number:
+              min: 0
+              max: 30
+              step: 1
+              unit_of_measurement: s
+              mode: box
         light_off_enabled:
           name: "Turn off lights after delay"
           description: "Disable to leave the lights at their vacancy brightness."
@@ -124,19 +150,6 @@ blueprint:
               step: 1
               unit_of_measurement: lx
               mode: box
-        brightness_transition:
-          name: "Brightness transition (both states)"
-          description: >-
-            Fade up or down over this many seconds. At 0, keep the light's normal transition.
-            Smooth fading requires support from the light integration.
-          default: 2
-          selector:
-            number:
-              min: 0
-              max: 30
-              step: 0.5
-              unit_of_measurement: s
-              mode: slider
         brightness_lux_levels:
           name: "Brightness by illuminance (both states)"
           description: >-
@@ -273,6 +286,8 @@ triggers:
   - trigger: state
     entity_id: !input occupancy_sensor
     to: "off"
+    for:
+      seconds: !input vacancy_dimming_delay
     id: vacancy_dim
   - trigger: state
     entity_id: !input occupancy_sensor

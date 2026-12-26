@@ -132,7 +132,8 @@ class OccupancyLighting(unittest.TestCase):
     def test_single_target_two_lighting_sections(self):
         inputs = self.config["blueprint"]["input"]
         self.assertEqual(list(inputs), ["occupancy_sensor", "illuminance_sensor", "lighting_target",
-                                        "vacancy_dimming", "presence_lighting", "exhaust"])
+                                        "brightness_transition", "vacancy_dimming",
+                                        "presence_lighting", "exhaust"])
         self.assertEqual(inputs["lighting_target"]["selector"],
                          {"target": {"entity": {"domain": "light"}}})
         vacant = inputs["vacancy_dimming"]["input"]
@@ -141,10 +142,11 @@ class OccupancyLighting(unittest.TestCase):
         self.assertNotIn("illuminance_sensor", occupied)
         self.assertNotIn("lighting_target", occupied)
         self.assertEqual(vacant["vacancy_brightness_pct"]["default"], 20)
+        self.assertEqual(vacant["vacancy_dimming_delay"]["default"], 1)
         self.assertFalse(vacant["light_off_enabled"]["default"])
         self.assertEqual(occupied["presence_brightness_pct"]["default"], 70)
         self.assertFalse(occupied["presence_light_enabled"]["default"])
-        self.assertEqual(occupied["brightness_transition"]["default"], 2)
+        self.assertEqual(inputs["brightness_transition"]["default"], 2)
 
     def test_shared_illuminance_table_and_inclusive_boundaries(self):
         rows = [
@@ -250,7 +252,7 @@ class OccupancyLighting(unittest.TestCase):
 
     def test_shutoff_switch_uses_same_list_and_preserves_independent_delays(self):
         triggers = {item["id"]: item for item in self.config["triggers"]}
-        self.assertNotIn("for", triggers["vacancy_dim"])
+        self.assertEqual(triggers["vacancy_dim"]["for"], {"seconds": "vacancy_dimming_delay"})
         self.assertEqual(triggers["light_off"]["for"], "light_delay")
         self.assertEqual(triggers["exhaust_off"]["for"], "exhaust_delay")
         sequence = self.shutoff["sequence"]

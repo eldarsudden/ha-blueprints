@@ -2,12 +2,12 @@
 
 [Import the blueprint](https://github.com/eldarsudden/ha-blueprints/blob/master/occupancy-auto-off.yaml).
 
-Select the zone's occupancy sensor and optional illuminance sensor. Choose
-individual **Lights**, entire **Areas**, or both. Add any lights that should
-remain untouched to **Exclude lights**. Exclusions apply to brightness changes,
-automatic turn-on and delayed shutoff. Area membership is resolved each time the
-automation runs. If an opaque group controls an excluded member, exclude the
-group as well and select its individual members instead.
+Select the zone's occupancy sensor and optional illuminance sensor. Under
+**Lighting targets**, use **Add target** to select individual lights and areas
+together. Use **Exclude target** in the same picker to leave lights out of
+brightness changes, automatic turn-on and delayed shutoff. Area membership is
+resolved each time the automation runs. If an opaque group controls an excluded
+member, exclude the group as well and select its individual members instead.
 
 Then configure the two lighting sections.
 
@@ -48,7 +48,6 @@ Smooth transitions depend on the light integration.
 
 ## Updating an existing automation
 
-This simplified layout replaces the separate light targets and old illuminance
-tables. Reconfigure the automation after updating the blueprint; select the
-shared light list once, set the two brightness values, and choose whether to
-turn on off lights and whether to turn off after the delay.
+The **Lighting targets** field replaces **Lights**, **Areas** and **Exclude
+lights**. After updating the blueprint, reselect the lights, areas and
+exclusions in the new picker before saving the automation.

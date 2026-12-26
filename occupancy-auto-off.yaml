@@ -30,38 +30,17 @@ blueprint:
           filter:
             - domain: sensor
               device_class: illuminance
-    light_entities:
-      name: "Lights"
+    lighting_target:
+      name: "Lighting targets"
       description: >-
-        Select individual lights for both states, or use Areas below. Select individual dimmable
-        lights or groups that Home Assistant can expand into individual members.
-      default: []
+        Use Add target to select lights and areas for both occupancy states. Use Exclude
+        target in the same picker to leave lights out of brightness changes, turn-on and
+        shutoff. Exclude opaque light groups as well if they control an excluded member.
+      default: {}
       selector:
-        entity:
-          multiple: true
-          filter:
-            - domain: light
-    light_areas:
-      name: "Areas"
-      description: "Optional. Include lights assigned to these areas in both states."
-      default: []
-      selector:
-        area:
-          multiple: true
+        target:
           entity:
             domain: light
-    excluded_lights:
-      name: "Exclude lights"
-      description: >-
-        Leave these lights untouched by automatic brightness changes, turn-on and shutoff,
-        even if included in an area or explicitly selected. Exclude opaque light groups
-        as well if they control an excluded member.
-      default: []
-      selector:
-        entity:
-          multiple: true
-          filter:
-            - domain: light
     vacancy_dimming:
       name: "Lighting when vacant"
       collapsed: true
@@ -226,21 +205,41 @@ mode: parallel
 
 variables:
   start_after_recovery: !input start_after_recovery
-  light_entities: !input light_entities
-  light_areas: !input light_areas
-  excluded_lights: !input excluded_lights
+  lighting_target: !input lighting_target
+  lighting_exclusions: "{{ lighting_target.get('exclude', {}) }}"
+  # Resolve the shared selection before testing each light's state and brightness.
   selected_light_ids: >-
-    {% set areas = namespace(ids=[]) %}
-    {% for area in light_areas %}
-      {% set areas.ids = areas.ids + area_entities(area) %}
+    {% set resolved = namespace(targets=[]) %}
+    {% for target in [lighting_target, lighting_exclusions] %}
+      {% set direct = target.get('entity_id', []) %}
+      {% set direct = [direct] if direct is string else direct %}
+      {% set indirect = namespace(ids=[]) %}
+      {% for key, lookup in [
+        ('area_id', 'area_entities'), ('device_id', 'device_entities'),
+        ('floor_id', 'floor_entities')
+      ] %}
+        {% set ids = target.get(key, []) %}
+        {% set ids = [ids] if ids is string else ids %}
+        {% set indirect.ids = indirect.ids + (ids | map(lookup) | sum(start=[])) %}
+      {% endfor %}
+      {% set labels = target.get('label_id', []) %}
+      {% set labels = [labels] if labels is string else labels %}
+      {% set direct = direct + (labels | map('label_entities') | sum(start=[])) %}
+      {% set indirect.ids = indirect.ids
+         + (labels | map('label_areas') | sum(start=[]) | map('area_entities') | sum(start=[]))
+         + (labels | map('label_devices') | sum(start=[]) | map('device_entities') | sum(start=[])) %}
+      {% set resolved.targets = resolved.targets + [(direct, indirect.ids)] %}
     {% endfor %}
-    {% set excluded = excluded_lights + (expand(excluded_lights)
-       | map(attribute='entity_id') | list) %}
-    {% set area_lights = expand(areas.ids) | selectattr('domain', 'eq', 'light')
-       | selectattr('entity_id', 'in', areas.ids) | map(attribute='entity_id') | list %}
-    {% set explicit_lights = expand(light_entities) | selectattr('domain', 'eq', 'light')
+    {% set direct, indirect = resolved.targets[0] %}
+    {% set excluded_direct, excluded_indirect = resolved.targets[1] %}
+    {% set excluded = excluded_direct + excluded_indirect
+       + (expand(excluded_direct) | map(attribute='entity_id') | list) %}
+    {% set indirect_lights = expand(indirect) | selectattr('domain', 'eq', 'light')
+       | selectattr('entity_id', 'in', indirect) | map(attribute='entity_id')
+       | reject('is_hidden_entity') | list %}
+    {% set explicit_lights = expand(direct) | selectattr('domain', 'eq', 'light')
        | map(attribute='entity_id') | list %}
-    {{ (area_lights + explicit_lights) | reject('in', excluded) | unique | list }}
+    {{ (indirect_lights + explicit_lights) | reject('in', excluded) | unique | list }}
   light_off_enabled: !input light_off_enabled
   presence_light_enabled: !input presence_light_enabled
   illuminance_sensor: !input illuminance_sensor
@@ -316,8 +315,9 @@ actions:
             entity_id: !input occupancy_sensor
             state: "on"
           - action: light.turn_on
-            target:
-              entity_id: "{{ lights_on_arrival }}"
+            target: >-
+              {{ dict(entity_id=lights_on_arrival, exclude=lighting_exclusions)
+                 if lighting_exclusions else dict(entity_id=lights_on_arrival) }}
             data: "{{ brightness_data }}"
     default:
       - condition: state
@@ -350,8 +350,9 @@ actions:
                 entity_id: !input occupancy_sensor
                 state: "off"
               - action: light.turn_on
-                target:
-                  entity_id: "{{ lights_to_dim }}"
+                target: >-
+                  {{ dict(entity_id=lights_to_dim, exclude=lighting_exclusions)
+                     if lighting_exclusions else dict(entity_id=lights_to_dim) }}
                 data: "{{ brightness_data }}"
           - conditions:
               - condition: trigger
@@ -365,8 +366,9 @@ actions:
                         entity_id: !input occupancy_sensor
                         state: "off"
                       - action: light.turn_off
-                        target:
-                          entity_id: "{{ selected_light_ids }}"
+                        target: >-
+                          {{ dict(entity_id=selected_light_ids, exclude=lighting_exclusions)
+                             if lighting_exclusions else dict(entity_id=selected_light_ids) }}
                   - sequence: !input light_extra_actions
           - conditions:
               - condition: trigger

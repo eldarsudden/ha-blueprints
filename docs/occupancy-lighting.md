@@ -21,7 +21,7 @@ lux table. The switch is off by default. Expand **Brightness by illuminance
 | 0 lx | 1% | 1% |
 | 5 lx | 15% | 3% |
 | 25 lx | 50% | 10% |
-| 75 lx | 100% | 20% |
+| 50 lx | 100% | 20% |
 
 Each state uses the highest threshold at or below the reading that has a value
 for that state. Leave either brightness blank if a threshold only applies to

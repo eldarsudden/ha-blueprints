@@ -69,7 +69,7 @@ blueprint:
         brightness_lux_levels:
           name: "Brightness levels"
           description: >-
-            The default levels use 1% in darkness and reach 100% when occupied at 75 lx.
+            The default levels use 1% in darkness and reach 100% when occupied at 50 lx.
             Each state uses the highest matching minimum lux with a brightness set for that
             state. Clear the table to use fixed brightness. Fixed brightness also applies
             without a valid reading or a matching row. A value of 0 skips brightness adjustment.
@@ -83,7 +83,7 @@ blueprint:
             - min_lux: 25
               occupied_brightness: 50
               vacant_brightness: 10
-            - min_lux: 75
+            - min_lux: 50
               occupied_brightness: 100
               vacant_brightness: 20
           selector:

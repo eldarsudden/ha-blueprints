@@ -156,7 +156,7 @@ class OccupancyLighting(unittest.TestCase):
         rows = section["input"]["brightness_lux_levels"]["default"]
         for lux, occupied, vacant in (
             (0, 1, 1), (4.9, 1, 1), (5, 15, 3), (25, 50, 10),
-            (75, 100, 20), (250, 100, 20), (None, 70, 20),
+            (49.9, 50, 10), (50, 100, 20), (250, 100, 20), (None, 70, 20),
         ):
             for event, expected in (("presence_on", occupied), ("vacancy_dim", vacant)):
                 with self.subTest(lux=lux, event=event):

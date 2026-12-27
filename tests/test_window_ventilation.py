@@ -145,6 +145,7 @@ class PeriodicVentilation(unittest.TestCase):
         values.setdefault("resting_windows", closed)
         values.setdefault("opening_position", 0)
         values.setdefault("open_windows", [])
+        values.setdefault("manual_openings", [])
         result = self.env.from_string(template).render(**values)
         return ast.literal_eval(result.strip()) if isinstance(result, str) else result
 
@@ -310,6 +311,39 @@ class PeriodicVentilation(unittest.TestCase):
         self.assertEqual(self.closure(7200, recovered=False)["close_windows"], ["cover.first"])
         self.assertEqual(self.closure(7200, air_valid=False)["close_windows"], ["cover.first"])
         self.assertEqual(self.closure(7201, cold=True)["close_windows"], list(self.windows))
+
+    def test_manual_opening_releases_cycle_and_restarts_cold_delay(self):
+        window = next(iter(self.windows))
+        self.windows[window].state = "open"
+        position = 16
+        self.env.globals["state_attr"] = lambda entity, attr: position
+        values = dict(
+            automatic_open_positions={window: 15}, settled_openings=[], open_windows=[window],
+            automatic_windows=[window], periodic_deadlines={window: self.now},
+            readings=dict(temperature_valid=True, temperature=19, air_valid=True, recovered=True),
+            cold_since={window: self.now - 600}, minimum_temperature=20, cold_close_delay=5,
+            ventilation_demand=False, warm_weather_active=False,
+        )
+        self.assertEqual(self.render(self.loop["manual_openings"], **values), [])
+        values["settled_openings"] = self.render(self.loop["settled_openings"], **values)
+        self.assertEqual(values["settled_openings"], [window])
+        self.windows[window].state = "opening"
+        self.assertEqual(self.render(self.loop["manual_openings"], **values), [window])
+
+        self.windows[window].state = "open"
+        position = 20
+        for key in ("manual_openings", "periodic_deadlines", "automatic_windows",
+                    "cold_since", "cold_close_windows", "periodic_close_windows", "close_windows"):
+            values[key] = self.render(self.loop[key], **values)
+        self.assertEqual(values["manual_openings"], [window])
+        self.assertEqual(values["periodic_deadlines"], {})
+        self.assertEqual(values["automatic_windows"], [])
+        self.assertEqual(values["cold_since"], {window: self.now})
+        self.assertEqual(values["close_windows"], [])
+
+        self.now += 300
+        values["cold_close_windows"] = self.render(self.loop["cold_close_windows"], **values)
+        self.assertEqual(self.render(self.loop["close_windows"], **values), [window])
 
     def test_active_demand_takes_over_at_expiry(self):
         values = self.closure(7200, demand=True, recovered=False)

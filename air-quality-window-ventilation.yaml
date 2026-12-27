@@ -5,6 +5,8 @@ blueprint:
     threshold and the room is warm enough. Close windows opened by this automation once all
     configured air quality readings fall to their closing thresholds. Windows opened manually
     stay open when air quality improves.
+    If a window reports a manual opening during a percentage-based cycle, the automation
+    releases it from that cycle and starts a fresh low-temperature delay if the room is cold.
 
     Optionally allow high CO₂ to open windows below the usual indoor opening threshold.
     A valid indoor temperature is required so low-temperature closing can still work.
@@ -443,8 +445,9 @@ blueprint:
           name: "Low-temperature closing delay"
           description: >-
             Minutes the room must stay at or below the closing threshold before a window closes,
-            even when CO₂ or TVOC is high. Warming the room above the threshold cancels the
-            delay. Set to 0 for immediate closing. Air quality changes leave the delay
+            even when CO₂ or TVOC is high. A manual opening that takes over from an automatic
+            percentage-based cycle starts a fresh delay. Warming the room above the threshold
+            cancels the delay. Set to 0 for immediate closing. Air quality changes leave the delay
             running. No timer helper is required. A Home Assistant restart or automation
             reload starts the delay over.
           default: 0
@@ -743,6 +746,8 @@ actions:
       next_forecast_check: 0
       last_schedule_minute: "{{ (as_timestamp(now()) // 60) | int if schedule_time is not number else -1 }}"
       original_positions: {}
+      automatic_open_positions: {}
+      settled_openings: []
       cold_since: {}
       # Walk real elapsed minutes so skipped or repeated local hours match the clock trigger.
       resume_deadline: >-
@@ -807,12 +812,24 @@ actions:
             resting_windows: *resting_windows_template
             open_windows: *open_windows_template
             opening_windows: *opening_windows_template
+            # A cover may report intermediate positions until it reaches its automatic target.
+            manual_openings: >-
+              {% set ns = namespace(windows=[]) %}
+              {% for window, target in automatic_open_positions.items() if window in open_windows %}
+                {% set position = state_attr(window, 'current_position') | float(none) %}
+                {% if (window in settled_openings and is_state(window, 'opening'))
+                      or (position is not none and position > target + 1) %}
+                  {% set ns.windows = ns.windows + [window] %}
+                {% endif %}
+              {% endfor %}
+              {{ ns.windows }}
             # Keep ownership through unavailable states. At expiry, ongoing demand takes
             # over and the window returns to the regular closing rules.
             periodic_deadlines: >-
               {% set ns = namespace(items=[]) %}
               {% for window, deadline in periodic_deadlines.items() %}
-                {% if window not in resting_windows and not is_state(window, 'closing')
+                {% if window not in resting_windows and window not in manual_openings
+                      and not is_state(window, 'closing')
                       and not (window in open_windows and as_timestamp(now()) >= deadline
                                and ventilation_demand) %}
                   {% set ns.items = ns.items + [(window, deadline)] %}
@@ -820,14 +837,29 @@ actions:
               {% endfor %}
               {{ dict(ns.items) }}
             automatic_windows: >-
-              {{ automatic_windows | select('in', open_windows + (periodic_deadlines | list)) | list }}
+              {{ automatic_windows | select('in', open_windows + (periodic_deadlines | list))
+                 | reject('in', manual_openings) | list }}
+            automatic_open_positions: >-
+              {{ dict(automatic_open_positions.items() | selectattr('0', 'in', automatic_windows)) }}
+            settled_openings: >-
+              {% set ns = namespace(windows=settled_openings
+                 | select('in', automatic_open_positions) | list) %}
+              {% for window, target in automatic_open_positions.items() if is_state(window, 'open') %}
+                {% set position = state_attr(window, 'current_position') | float(none) %}
+                {% if position is not none and (position - target) | abs <= 1 %}
+                  {% set ns.windows = ns.windows + [window] %}
+                {% endif %}
+              {% endfor %}
+              {{ ns.windows | unique | list }}
             original_positions: >-
               {{ dict(original_positions.items() | selectattr('0', 'in', automatic_windows)) }}
             cold_since: >-
               {% set ns = namespace(items=[]) %}
               {% if readings.temperature_valid and readings.temperature <= minimum_temperature | float %}
                 {% for window in open_windows %}
-                  {% set ns.items = ns.items + [(window, cold_since.get(window, as_timestamp(now())))] %}
+                  {% set started = as_timestamp(now()) if window in manual_openings
+                     else cold_since.get(window, as_timestamp(now())) %}
+                  {% set ns.items = ns.items + [(window, started)] %}
                 {% endfor %}
               {% endif %}
               {{ dict(ns.items) }}
@@ -965,6 +997,11 @@ actions:
                               {{ original_positions }}
                             {% endif %}
                           automatic_windows: "{{ (automatic_windows + [repeat.item]) | unique | list }}"
+                          automatic_open_positions: >-
+                            {{ dict(automatic_open_positions.items() | list
+                                    + [(repeat.item, opening_position | int)])
+                               if opening_position | int > 0 else automatic_open_positions }}
+                          settled_openings: "{{ settled_openings | reject('eq', repeat.item) | list }}"
                           periodic_deadlines: >-
                             {{ dict(periodic_deadlines.items() | list
                                     + [(repeat.item, as_timestamp(now()) + periodic_duration_minutes | float * 60)])

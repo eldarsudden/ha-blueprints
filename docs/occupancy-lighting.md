@@ -12,12 +12,16 @@ member, exclude the group as well and select its individual members instead.
 Set **Brightness transition (both states)** for both occupied and vacant
 lighting. The default is 2 seconds.
 
-Use **Brightness by illuminance (both states)** to set an optional shared table.
+Turn on **Adjust brightness by illuminance** in the shared settings to use the
+lux table. The switch is off by default. Expand **Brightness by illuminance
+(both states)** to edit these starting levels.
 
 | Minimum illuminance | Occupied brightness | Vacant brightness |
 | --- | --- | --- |
-| 0 lx | 70% | 20% |
-| 50 lx | 50% | 10% |
+| 0 lx | 1% | 1% |
+| 5 lx | 15% | 3% |
+| 25 lx | 50% | 10% |
+| 75 lx | 100% | 20% |
 
 Each state uses the highest threshold at or below the reading that has a value
 for that state. Leave either brightness blank if a threshold only applies to
@@ -25,6 +29,10 @@ the other state. When no level matches or the sensor reading is invalid, use the
 fixed occupied or vacancy brightness. A brightness of 0 skips brightness
 adjustment; if turn-on is enabled, off lights use their usual brightness.
 Smooth transitions depend on the light integration.
+
+To turn on lights that are off in daylight, enable **Turn on lights that are
+off** and set **Maximum illuminance for turning on lights** above the room's
+daytime reading. The default 100 lx cutoff still applies to automatic turn-on.
 
 ## Lighting when vacant
 
@@ -52,3 +60,6 @@ zone before the delay ends cancels the pending shutoff.
 The **Lighting targets** field replaces **Lights**, **Areas** and **Exclude
 lights**. After updating the blueprint, reselect the lights, areas and
 exclusions in the new picker before saving the automation.
+
+If you already use a lux table, turn on **Adjust brightness by illuminance**
+after updating to continue using your saved levels.

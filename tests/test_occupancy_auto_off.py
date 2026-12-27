@@ -132,7 +132,8 @@ class OccupancyLighting(unittest.TestCase):
     def test_single_target_two_lighting_sections(self):
         inputs = self.config["blueprint"]["input"]
         self.assertEqual(list(inputs), ["occupancy_sensor", "illuminance_sensor", "lighting_target",
-                                        "brightness_transition", "brightness_lux_levels", "vacancy_dimming",
+                                        "brightness_transition", "brightness_by_illuminance_enabled",
+                                        "illuminance_brightness", "vacancy_dimming",
                                         "presence_lighting", "exhaust"])
         self.assertEqual(inputs["lighting_target"]["selector"],
                          {"target": {"entity": {"domain": "light"}}})
@@ -147,6 +148,24 @@ class OccupancyLighting(unittest.TestCase):
         self.assertEqual(occupied["presence_brightness_pct"]["default"], 70)
         self.assertFalse(occupied["presence_light_enabled"]["default"])
         self.assertEqual(inputs["brightness_transition"]["default"], 2)
+        self.assertFalse(inputs["brightness_by_illuminance_enabled"]["default"])
+        self.assertTrue(inputs["illuminance_brightness"]["collapsed"])
+
+    def test_default_illuminance_levels_span_darkness_and_daylight(self):
+        section = self.config["blueprint"]["input"]["illuminance_brightness"]
+        rows = section["input"]["brightness_lux_levels"]["default"]
+        for lux, occupied, vacant in (
+            (0, 1, 1), (4.9, 1, 1), (5, 15, 3), (25, 50, 10),
+            (75, 100, 20), (250, 100, 20), (None, 70, 20),
+        ):
+            for event, expected in (("presence_on", occupied), ("vacancy_dim", vacant)):
+                with self.subTest(lux=lux, event=event):
+                    self.assertEqual(self.render(
+                        self.variables["selected_brightness"], trigger=SimpleNamespace(id=event),
+                        illuminance_reading=lux, brightness_lux_levels=rows,
+                        brightness_by_illuminance_enabled=True,
+                        presence_base_pct=70, vacancy_base_pct=20,
+                    ), expected)
 
     def test_shared_illuminance_table_and_inclusive_boundaries(self):
         rows = [
@@ -168,6 +187,7 @@ class OccupancyLighting(unittest.TestCase):
                 self.assertEqual(self.render(
                     self.variables["selected_brightness"], trigger=SimpleNamespace(id=event),
                     illuminance_reading=lux, brightness_lux_levels=rows,
+                    brightness_by_illuminance_enabled=True,
                     presence_base_pct=70, vacancy_base_pct=20,
                 ), expected)
 
@@ -181,7 +201,10 @@ class OccupancyLighting(unittest.TestCase):
             with self.subTest(event=event, brightness=brightness):
                 actual = self.render(
                     self.variables["selected_brightness"], trigger=SimpleNamespace(id=event),
-                    illuminance_reading=10, brightness_lux_levels=[],
+                    illuminance_reading=10, brightness_by_illuminance_enabled=False,
+                    brightness_lux_levels=[
+                        dict(min_lux=0, occupied_brightness=100, vacant_brightness=100),
+                    ],
                     presence_base_pct=brightness, vacancy_base_pct=brightness,
                 )
                 self.assertEqual(actual, brightness)

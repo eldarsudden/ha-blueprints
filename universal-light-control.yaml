@@ -9,11 +9,14 @@ blueprint:
     For toggle, choose how to handle lights whose states differ: toggle each light, follow the
     majority, turn them all on if any is off, or turn them all off if any is on.
 
+    Optionally select an illuminance sensor to set the turn-on brightness from a lux table.
+
     Set Transition to 0 to use the integration's own settings. This lets Zigbee2MQTT groups
     use normal on and off commands without forcing brightness control.
   domain: automation
   source_url: https://github.com/eldarsudden/ha-blueprints/blob/master/universal-light-control.yaml
-
+  homeassistant:
+    min_version: "2025.7.0"
   input:
     trigger_section:
       name: "Triggers"
@@ -101,7 +104,9 @@ blueprint:
 
         brightness:
           name: "Turn-on brightness"
-          description: "Set to 0 to keep the current brightness."
+          description: >-
+            Set to 0 to keep the current brightness. A matching illuminance level takes
+            precedence when an illuminance sensor is configured.
           default: 0
           selector:
             number:
@@ -110,6 +115,60 @@ blueprint:
               step: 1
               unit_of_measurement: "%"
               mode: slider
+
+    illuminance_section:
+      name: "Brightness by illuminance"
+      collapsed: true
+      input:
+        illuminance_sensor:
+          name: "Illuminance sensor"
+          description: >-
+            Optional. Select a lux sensor to adjust brightness when lights turn on,
+            including when toggling. The automation reads it when it runs.
+          default: ""
+          selector:
+            entity:
+              filter:
+                - domain: sensor
+                  device_class: illuminance
+
+        brightness_lux_levels:
+          name: "Brightness levels"
+          description: >-
+            Use the highest minimum lux at or below the reading. The default table starts
+            at 1% in darkness and reaches 100% at 50 lx. Clear the table to use the usual
+            brightness settings. An unavailable sensor or unmatched reading also uses
+            the usual brightness settings.
+          default:
+            - min_lux: 0
+              brightness_pct: 1
+            - min_lux: 5
+              brightness_pct: 15
+            - min_lux: 25
+              brightness_pct: 50
+            - min_lux: 50
+              brightness_pct: 100
+          selector:
+            object:
+              multiple: true
+              fields:
+                min_lux:
+                  label: "Minimum illuminance"
+                  required: true
+                  selector:
+                    number:
+                      min: 0
+                      max: 100000
+                      unit_of_measurement: lx
+                      mode: box
+                brightness_pct:
+                  label: "Turn-on brightness"
+                  required: true
+                  selector:
+                    number:
+                      min: 1
+                      max: 100
+                      unit_of_measurement: "%"
 
     actions_section:
       name: "Additional actions"
@@ -168,6 +227,8 @@ actions:
       selected_use_nightlight: !input use_nightlight
       selected_transition: !input transition
       selected_brightness: !input brightness
+      illuminance_sensor: !input illuminance_sensor
+      brightness_lux_levels: !input brightness_lux_levels
       before_on: !input before_on
       after_on: !input after_on
       before_off: !input before_off
@@ -303,9 +364,24 @@ actions:
       light_action_data: >-
         {{ dict(transition=selected_transition | float)
            if selected_transition | float > 0 else {} }}
+      illuminance_brightness: >-
+        {% set lux = states(illuminance_sensor)
+           if illuminance_sensor and brightness_lux_levels
+           and effective_operation in ['on', 'individual'] else none %}
+        {% set matches = brightness_lux_levels
+           | selectattr('min_lux', 'number') | selectattr('min_lux', 'le', lux | float)
+           | selectattr('brightness_pct', 'number') | selectattr('brightness_pct', 'ge', 1)
+           | selectattr('brightness_pct', 'le', 100)
+           | sort(attribute='min_lux', reverse=true) | list
+           if is_number(lux) and lux | float >= 0 else [] %}
+        {{ matches[0].brightness_pct | int if matches else 0 }}
       light_on_action_data: >-
-        {{ dict(light_action_data, brightness_pct=selected_brightness | int)
-           if selected_brightness | int > 0 else light_action_data }}
+        {% set brightness_pct = illuminance_brightness or selected_brightness | int -%}
+        {{ dict(light_action_data, brightness_pct=brightness_pct)
+           if brightness_pct > 0 else light_action_data }}
+      light_toggle_action_data: >-
+        {{ dict(light_action_data, brightness_pct=illuminance_brightness)
+           if illuminance_brightness else light_action_data }}
 
   - if:
       - condition: template
@@ -337,7 +413,7 @@ actions:
               - action: light.toggle
                 target:
                   entity_id: "{{ control_entities }}"
-                data: "{{ light_action_data }}"
+                data: "{{ light_toggle_action_data }}"
 
   # after_* хуки — тоже привязаны к исходной операции, выполняются
   # последовательно (как в предыдущей версии).
